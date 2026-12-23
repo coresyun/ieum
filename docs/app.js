@@ -158,6 +158,16 @@
     })).observe(els[0]);
   });
 
+  // 버튼: 누른 순간 들어가고, 아주 짧게 눌러도 0.16초는 눌린 채로 있다가 올라온다(받기 버튼은 누르자마자 내려받기로 넘어가서 그냥 두면 눌린 모습이 안 보인다)
+  document.querySelectorAll('.btn').forEach((b) => {
+    let at = 0, timer;
+    const down = () => { clearTimeout(timer); at = performance.now(); b.classList.add('is-pressed'); };
+    const up = () => { clearTimeout(timer); timer = setTimeout(() => b.classList.remove('is-pressed'), Math.max(0, 160 - (performance.now() - at))); };
+    b.addEventListener('pointerdown', down);
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => b.addEventListener(ev, up));
+    b.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.repeat) { down(); up(); } });
+  });
+
   // 숫자 확인 창: 단추를 누르면 실제 앱처럼 다음 화면으로 넘어간다. 양쪽 다 같다고 해야 이어지고, 한쪽이라도 다르다고 하면 끊긴다
   document.querySelectorAll('[data-pair]').forEach((box) => {
     const card = {}; box.querySelectorAll('[data-ask]').forEach((el) => { card[el.dataset.ask] = el; });

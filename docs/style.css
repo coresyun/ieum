@@ -106,12 +106,13 @@ h1, h2, h3 { font-weight: 700; letter-spacing: var(--tracking-display); color: v
 .nav__links a:not(.btn) { color: var(--color-ink-2); text-decoration: none; padding-block: var(--space-sm); transition: color var(--dur-short) var(--ease-out); }
 .nav__links a:not(.btn):hover { color: var(--color-ink); }
 
-.btn { position: relative; display: inline-flex; align-items: center; justify-content: center; min-height: 56px; padding: var(--space-3xs) var(--space-lg) 0; border: 0; border-radius: var(--radius-xl); background: var(--color-accent); color: var(--color-accent-ink); font-size: var(--text-btn); font-weight: 700; line-height: 1.25; text-decoration: none; cursor: pointer; overflow: hidden; transition: transform var(--dur-micro) var(--ease-out); }
-.btn:active { transform: scale(0.97); }
+.btn { position: relative; display: inline-flex; align-items: center; justify-content: center; min-height: 56px; padding: var(--space-3xs) var(--space-lg) 0; border: 0; border-radius: var(--radius-xl); background: var(--color-accent); color: var(--color-accent-ink); font-size: var(--text-btn); font-weight: 700; line-height: 1.25; text-decoration: none; cursor: pointer; overflow: hidden; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: transform var(--dur-short) var(--ease-out); }
+/* 누르면 바로 들어가고(빠르게), 떼면 천천히 올라온다. is-pressed는 app.js가 붙인다: 짧게 눌러도 눌린 모습이 보이게 */
+.btn:active, .btn.is-pressed { transform: scale(0.96); transition-duration: var(--dur-micro); }
 .btn svg { flex: none; width: auto; height: 20px; margin: calc(var(--space-3xs) * -1) var(--space-xs) 0 var(--space-3xs); fill: currentColor; }
 .btn::after { content: ""; position: absolute; inset: 0; background: var(--color-hover); opacity: 0; transition: opacity var(--dur-micro) var(--ease-out); }
 .btn:hover::after { opacity: 1; }
-.btn:active::after { background: var(--color-press); opacity: 1; }
+.btn:active::after, .btn.is-pressed::after { background: var(--color-press); opacity: 1; }
 .btn[aria-disabled="true"] { opacity: 0.3; pointer-events: none; }
 .btn--quiet { background: var(--color-paper-2); color: var(--color-ink); }
 .btn--m { min-height: 40px; padding: 0 var(--space-md); border-radius: var(--radius-m); font-size: var(--text-sm); font-weight: 600; }
