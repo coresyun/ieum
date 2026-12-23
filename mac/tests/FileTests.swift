@@ -108,6 +108,20 @@ func fileTests() {
         check(waitFor(2) { out.count == n + 2 } != nil && out.last! == .write, "bad path refused \(path)")
     }
     check(names(d) == ["있던 것.txt"], "nothing left behind: \(names(d))")
+
+    // 뒤에 붙는 글자와 합쳐져 한 글자로 보이는 /도 경로를 나누는 /다: 이름 검사와 실제로 파일을 만드는 쪽이 다르게 읽으면 안 된다
+    check(!FileName.isSafe("a/\u{301}b"), "slash joined with a combining mark is still a slash")
+    check(FileName.isSafe("보고서 1.txt") && FileName.isSafe("e\u{301}.txt") && !FileName.isSafe("..") && !FileName.isSafe(""), "ordinary names pass, dots and empty do not")
+    out = []
+    r.get(30, item: 0, of: 1, to: d.appendingPathComponent("폴더")) { e in DispatchQueue.main.async { out.append(e) } }
+    r.receive(.fileItem(id: 30, item: 0, dir: true, size: 0, time: 0, path: ""))
+    r.receive(.fileItem(id: 30, item: 0, dir: false, size: 1, time: 0, path: "../\u{301}밖.txt"))       // 글자로 나누면 한 덩이라 ..로 안 보인다
+    check(waitFor(2) { out.count == 1 } != nil && out.last! == .write, "dot-dot before a hidden slash is refused: \(out)")
+    check(names(d) == ["있던 것.txt"], "nothing written outside the folder: \(names(d))")
+
+    // 맨 위 항목 이름: 받는 폴더 밖을 가리키는 이름은 쓰지 않는다
+    check(FileName.top("..") == "파일" && FileName.top(".") == "파일" && FileName.top("") == "파일", "top-level name cannot be dots or empty")
+    check(FileName.top("a/b") == "a_b" && FileName.top("a/\u{301}b") == "a_\u{301}b" && FileName.top("보고서.txt") == "보고서.txt", "top-level name keeps ordinary names and replaces slashes")
 }
 
 /// 도중에 끊기면 받던 것을 지우고 알린다.

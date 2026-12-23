@@ -4,7 +4,7 @@ import AppKit
 func monitorTests() {
     _ = startLog()
     UserDefaults.standard.removeObject(forKey: "peerDisplays")
-    let m = MacSide(port: 48131), data = tempDir()
+    let m = MacSide(port: 48133), data = tempDir()      // 파일 검사(48131)와 동시에 돌아도 엇갈리지 않게 따로
     let mon = Monitors(link: m.link)
     m.link.onState = { [unowned m] s in m.states.append(s); mon.setConnected(m.connected) }
     m.link.onMsg = { s in

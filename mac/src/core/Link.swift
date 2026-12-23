@@ -263,6 +263,9 @@ final class Link {
             guard now() < pairingUntil, !conns.contains(where: { $0 !== c && $0.pairing && !$0.closed }) else {
                 return close(c, ByeReason.notPairing.text, bye: .notPairing)
             }
+            // 메뉴를 한 번 누르면 첫 인사도 한 번만 받는다. 숫자가 뜬 뒤에 닫으면, 숫자를 보기 전에 끊고
+            // 다시 거는 것을 60초 동안 되풀이해 양쪽 숫자가 우연히 같아질 때까지 맞춰 볼 수 있다
+            pairingUntil = 0
             c.commit = Data(b[22..<54])
         } else {
             guard let p = peers.peer, p.deviceId == c.deviceId else { return close(c, ByeReason.unknownDevice.text, bye: .unknownDevice) }
@@ -314,7 +317,6 @@ final class Link {
     }
 
     private func askCode(_ c: Conn) {
-        pairingUntil = 0                    // 메뉴를 한 번 누르면 한 번만
         setPhase(c, .confirm)
         let code = Handshake.sas(staticW: c.staticW, ephW: c.ephW, nonceW: c.nonceW,
                                  staticM: identity.publicKey, ephM: c.eph.publicKey.x963Representation, nonceM: c.nonceM)

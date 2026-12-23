@@ -102,7 +102,8 @@ final class FileReceiver {
     private func open(_ j: Job, _ root: URL, _ path: String, _ dir: Bool, _ size: UInt64, _ time: Int64) throws {
         var url = root
         if !path.isEmpty {
-            let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+            // 글자가 아니라 유니코드 값으로 나눈다: 뒤의 결합 문자와 합쳐져 한 글자로 보이는 /도 파일 시스템에서는 경로를 나눈다
+            let parts = path.unicodeScalars.split(separator: "/", omittingEmptySubsequences: false).map { String(String.UnicodeScalarView($0)) }
             guard parts.allSatisfy(FileName.isSafe) else { throw CopyFailure.write }     // 놓은 자리 밖에 쓰지 못하게
             for p in parts { url.appendPathComponent(p) }
         }
@@ -155,7 +156,12 @@ final class FileReceiver {
 
 enum FileName {
     /// 폴더를 벗어나거나 망가뜨리지 않는 이름인지.
-    static func isSafe(_ s: String) -> Bool { !s.isEmpty && s != "." && s != ".." && !s.contains("/") && !s.contains("\0") }
+    static func isSafe(_ s: String) -> Bool { !s.isEmpty && s != "." && s != ".." && !s.utf8.contains(0x2F) && !s.utf8.contains(0) }
+    /// 끌어 놓을 때 맨 위 항목에 쓸 이름. /는 _로 바꾸고, 그래도 놓은 폴더 밖을 가리키면(.. 등) 정해 둔 이름을 쓴다.
+    static func top(_ name: String) -> String {
+        let n = String(String.UnicodeScalarView(name.unicodeScalars.map { $0 == "/" || $0 == "\0" ? "_" : $0 }))
+        return isSafe(n) ? n : "파일"
+    }
     /// 같은 이름이 있으면 뒤에 번호를 붙인다.
     static func free(_ url: URL) -> URL {
         var u = url, n = 2

@@ -161,8 +161,8 @@ final class DragIn: NSObject, NSDraggingSource, NSFilePromiseProviderDelegate {
 
     private struct Ticket { let id: UInt32, item: Int, count: Int, name: String }
     func filePromiseProvider(_ p: NSFilePromiseProvider, fileNameForType t: String) -> String {
-        // 맥 파일 이름에는 /를 쓸 수 없다
-        ((p.userInfo as? Ticket)?.name ?? "파일").replacingOccurrences(of: "/", with: "_")
+        // 맥 파일 이름에는 /를 쓸 수 없고, 놓은 폴더 밖을 가리키는 이름(..)도 받지 않는다
+        FileName.top((p.userInfo as? Ticket)?.name ?? "파일")
     }
     func operationQueue(for p: NSFilePromiseProvider) -> OperationQueue { writes }
     func filePromiseProvider(_ p: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler done: @escaping (Error?) -> Void) {

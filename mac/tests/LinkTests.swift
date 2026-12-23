@@ -77,6 +77,25 @@ func paired(_ m: MacSide, _ data: URL) -> Probe {
     return p
 }
 
+/// 숫자를 보기도 전에 끊는 가짜 윈도우: 새 기기 첫 인사만 보내고, 맥이 보낸 답의 길이를 돌려준다(답이 없으면 -1).
+/// 받아 주면 맥의 임시 열쇠가 든 긴 답(100바이트 넘음)이, 거절하면 짧은 끊음 알림이 온다.
+func abortedPairHello(port: UInt16) -> Int {
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    defer { Darwin.close(fd) }
+    var tv = timeval(tv_sec: 3, tv_usec: 0)
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+    var a = sockaddr_in()
+    a.sin_len = UInt8(MemoryLayout<sockaddr_in>.size); a.sin_family = sa_family_t(AF_INET); a.sin_port = port.bigEndian; a.sin_addr.s_addr = inet_addr("127.0.0.1")
+    let ok = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+    guard ok == 0 else { return -1 }
+    let body = Data("IEUM".utf8) + Data([Wire.version, 1]) + randomBytes(16) + randomBytes(32)
+    let frame = le(UInt32(body.count)) + body
+    guard frame.withUnsafeBytes({ send(fd, $0.baseAddress, frame.count, 0) }) == frame.count else { return -1 }
+    var head = [UInt8](repeating: 0, count: 4)
+    guard recv(fd, &head, 4, MSG_WAITALL) == 4 else { return -1 }
+    return Int(head[0]) | Int(head[1]) << 8 | Int(head[2]) << 16 | Int(head[3]) << 24
+}
+
 func linkPairTests() {
     let log = startLog()
     let m = MacSide(port: 48101), data = tempDir()
@@ -105,6 +124,16 @@ func linkPairTests() {
     check(waitFor(8) { m.ended == 2 } != nil, "windows refusal ends pairing")
     check(m.store.peer == nil && !m.link.isConnected, "windows refusal: nothing saved")
     pn.end()
+
+    // 숫자를 보기 전에 끊고 다시 거는 것을 되풀이해 숫자를 맞춰 보지 못하게, 메뉴를 한 번 누르면 첫 인사도 한 번만 받는다
+    m.codes = []
+    m.link.openPairing()
+    let first = abortedPairHello(port: m.port)
+    check(first > 100, "first pairing hello is answered: \(first)")
+    waitFor(1) { false }        // 맥이 앞 연결이 끊긴 것을 알 때까지
+    let second = abortedPairHello(port: m.port)
+    check(second >= 0 && second < 100, "second pairing hello after one menu click is refused: \(second)")
+    check(m.codes.isEmpty, "aborted attempts show no code: \(m.codes)")
 
     // 양쪽이 맞다고 하면 붙는다
     m.codes = []
