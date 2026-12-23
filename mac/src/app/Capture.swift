@@ -1,0 +1,169 @@
+import AppKit
+import Carbon
+
+/// 맥 포인터를 숨기고 제자리에 묶는다.
+private final class MacCursor: CursorControl {
+    private var parked = CGPoint.zero
+
+    init() {
+        // 뒤에 떠 있는 앱도 포인터를 숨길 수 있게 한다(공개되지 않은 기능이라, 없으면 포인터가 멈춘 채 보이기만 한다)
+        typealias Main = @convention(c) () -> Int32
+        typealias SetProp = @convention(c) (Int32, Int32, CFString, CFTypeRef) -> Int32
+        let lib = UnsafeMutableRawPointer(bitPattern: -2)
+        if let a = dlsym(lib, "CGSMainConnectionID"), let b = dlsym(lib, "CGSSetConnectionProperty") {
+            let id = unsafeBitCast(a, to: Main.self)()
+            _ = unsafeBitCast(b, to: SetProp.self)(id, id, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
+        }
+    }
+
+    func hold() {
+        parked = CGEvent(source: nil)?.location ?? .zero
+        CGAssociateMouseAndMouseCursorPosition(0)
+        CGDisplayHideCursor(CGMainDisplayID())
+    }
+    func keep(_ p: CGPoint) {
+        if abs(p.x - parked.x) > 2 || abs(p.y - parked.y) > 2 { CGWarpMouseCursorPosition(parked) }
+    }
+    func release(at p: CGPoint?) {
+        CGWarpMouseCursorPosition(p ?? parked)
+        CGAssociateMouseAndMouseCursorPosition(1)
+        CGDisplayShowCursor(CGMainDisplayID())
+    }
+}
+
+/// 맥의 마우스·키보드를 가로챈다. 메뉴나 창 때문에 마우스가 버벅이지 않게 전용 스레드에서 돈다.
+final class Capture: NSObject {
+    var onBlocked: ((Blocked) -> Void)?
+    var onRemote: ((Bool) -> Void)?
+    /// 마우스가 다른 맥 모니터로 옮겨 감.
+    var onScreen: ((CGRect) -> Void)?
+    /// 손쉬운 사용 권한이 있는지.
+    var onReady: ((Bool) -> Void)?
+
+    private let switcher: Switcher
+    private var loop: CFRunLoop!
+    private var tap: CFMachPort?
+    private var screens: [CGRect] = []             // tick마다 새로 읽는다(마우스가 움직일 때마다 묻지 않게)
+    private var pointer: CGRect?                   // 마우스가 있는 모니터
+    private var activity: NSObjectProtocol?
+
+    init(link: Link) {
+        switcher = Switcher(send: { link.send($0) }, cursor: MacCursor())
+        super.init()
+        switcher.secureInput = { IsSecureEventInputEnabled() }
+        switcher.buttonsDown = {
+            (0..<5).contains { CGEventSource.buttonState(.combinedSessionState, button: CGMouseButton(rawValue: $0)!) }
+        }
+        switcher.screens = { [unowned self] in screens }
+        switcher.onBlocked = { [weak self] b in
+            Log.write("못 넘어감", b == .secureInput ? "맥이 비밀번호 입력 중" : "연결 안 됨")
+            DispatchQueue.main.async { self?.onBlocked?(b) }
+        }
+        switcher.onRemote = { [weak self] on in
+            Log.write(on ? "윈도우로 넘어감" : "맥으로 돌아옴")
+            DispatchQueue.main.async { self?.onRemote?(on) }
+        }
+        startThread()
+    }
+
+    private func startThread() {
+        let ready = DispatchSemaphore(value: 0)
+        let t = Thread { [self] in
+            loop = CFRunLoopGetCurrent()
+            let timer = Timer(timeInterval: 0.25, repeats: true) { [self] _ in tick() }
+            RunLoop.current.add(timer, forMode: .common)
+            ready.signal()
+            CFRunLoopRun()
+        }
+        t.name = "ieum.capture"; t.qualityOfService = .userInteractive
+        t.start()
+        ready.wait()
+    }
+
+    /// 콜백을 모두 붙인 뒤에 부른다.
+    func start() {
+        run { self.active = true }
+        if !AXIsProcessTrusted() {
+            Log.write("권한", "손쉬운 사용 권한 기다리는 중")
+            onReady?(false)
+            AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+        }
+    }
+
+    /// 앱이 꺼질 때: 맥 입력을 반드시 돌려놓는다.
+    func stop() {
+        let done = DispatchSemaphore(value: 0)
+        run { [self] in switcher.setConnected(false); removeTap(); done.signal() }
+        _ = done.wait(timeout: .now() + 1)
+    }
+
+    func toggle() { run { self.switcher.toggle() } }
+    func setPlace(_ p: Place) { run { self.switcher.place = p } }
+    func setScale(_ percent: UInt16) { run { self.switcher.setScale(percent) } }
+    func receive(_ m: Msg) { run { self.switcher.receive(m) } }
+    /// 파일 끌기에 쓰는 일들. 모두 입력을 가로채는 스레드에서 불리므로 오래 걸리면 안 된다.
+    func setDrag(press: @escaping () -> Void, files: @escaping () -> Msg?, carryOut: @escaping () -> Void, carryEnd: @escaping () -> Void, carryIn: @escaping (UInt32, [DragItem], CGPoint?) -> Void) {
+        run { [switcher] in switcher.onPress = press; switcher.dragged = files; switcher.onCarryOut = carryOut; switcher.onCarryEnd = carryEnd; switcher.onCarryIn = carryIn }
+    }
+    func setConnected(_ on: Bool) { run { self.switcher.setConnected(on) } }
+    func setScreen(width: Int32, height: Int32) { run { self.switcher.setScreen(width: width, height: height) } }
+
+    private func run(_ f: @escaping () -> Void) {
+        CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue, f)
+        CFRunLoopWakeUp(loop)
+    }
+
+    private var ticks = 0, active = false
+    private func tick() {
+        guard active else { return }
+        switcher.poll()
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16), n: UInt32 = 0
+        CGGetActiveDisplayList(16, &ids, &n)
+        screens = ids.prefix(Int(n)).map(CGDisplayBounds)
+        if !switcher.remote, let p = CGEvent(source: nil)?.location, let r = screens.first(where: { $0.contains(p) }), r != pointer {
+            pointer = r
+            DispatchQueue.main.async { self.onScreen?(r) }
+        }
+        ticks += 1
+        guard ticks % 8 == 1 else { return }          // 2초에 한 번 권한 확인
+        let trusted = AXIsProcessTrusted()
+        if trusted, tap == nil { addTap() }
+        else if !trusted, tap != nil {
+            Log.write("권한", "손쉬운 사용 권한이 꺼짐")
+            if switcher.remote { switcher.toggle() }
+            removeTap()
+            DispatchQueue.main.async { self.onReady?(false) }
+        }
+    }
+
+    private func addTap() {
+        let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged,
+            .rightMouseDown, .rightMouseUp, .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged, .scrollWheel]
+        let mask = types.reduce(CGEventMask(0)) { $0 | 1 << $1.rawValue }
+        let callback: CGEventTapCallBack = { _, type, event, me in
+            let c = Unmanaged<Capture>.fromOpaque(me!).takeUnretainedValue()
+            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                if let t = c.tap { CGEvent.tapEnable(tap: t, enable: true) }
+                return Unmanaged.passUnretained(event)
+            }
+            if Synthetic.isOurs(event) { return Unmanaged.passUnretained(event) }
+            return c.switcher.handle(type, event) ? Unmanaged.passUnretained(event) : nil
+        }
+        guard let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+                                        eventsOfInterest: mask, callback: callback, userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return }
+        CFRunLoopAddSource(loop, CFMachPortCreateRunLoopSource(nil, t, 0), .commonModes)
+        tap = t
+        // 맥이 이 앱을 재우면 마우스 전체가 버벅이므로 막는다(맥 잠자기는 막지 않음)
+        activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "입력 넘기기")
+        Log.write("입력", "가로챌 준비됨")
+        DispatchQueue.main.async { self.onReady?(true) }
+    }
+
+    private func removeTap() {
+        guard let t = tap else { return }
+        CGEvent.tapEnable(tap: t, enable: false)
+        CFMachPortInvalidate(t)
+        tap = nil
+        if let a = activity { ProcessInfo.processInfo.endActivity(a); activity = nil }
+    }
+}

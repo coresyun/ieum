@@ -1,0 +1,6 @@
+.DS_Store
+mac/build/
+windows/publish/
+windows/*/bin/
+windows/*/obj/
+설치파일/
