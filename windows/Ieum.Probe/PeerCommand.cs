@@ -33,7 +33,7 @@ static class PeerCommand
         var router = new InputRouter(new TextSink(t => Print("SINK " + t)));
         s.MsgReceived += router.Handle;
         s.MsgReceived += m => { if (m is ClipText c) Print($"MSG ClipText {c.Text.Length}"); };
-        s.MsgReceived += m => { if (m is Displays d) Print($"MSG Displays edge={d.Edge} active={d.Active} count={d.List.Length}"); if (m is Shift h) Print($"MSG Shift {h.Value}"); };
+        s.MsgReceived += m => { if (m is Displays d) Print($"MSG Displays edge={d.Edge} active={d.Active} count={d.List.Length}"); if (m is Shift h) Print($"MSG Shift {h.Value}"); if (m is Place q) Print($"MSG Place {q.X} {q.Y} {q.W} {q.H}"); };
         // 파일: 맥이 끌고 온 것은 바로 놓은 셈 치고 받고(--take 폴더), 이쪽 파일은 맥에 끌어다 준다(--give 경로)
         var sender = new FileSender(s.Send);
         var receiver = Arg(a, "--take") is { } take ? new FileReceiver(take, s.Send) : null;
@@ -56,6 +56,7 @@ static class PeerCommand
             Print(st switch { Connected c => "STATE connected " + c.PeerName, Disconnected d => "STATE disconnected " + d.Reason, _ => "STATE " + st.GetType().Name.ToLowerInvariant() });
             if (st is Disconnected) { router.ReleaseAll(); sender.Stop(); receiver?.Lost(); }
             if (st is not Connected) return;
+            if (!a.Contains("--old") && !a.Contains("--v6")) s.Send(new CanPlace());      // 0.7부터 자리를 통째로 받는다
             s.Send(new ScreenInfo(1080, 1920));
             if (receiver is not null || a.Contains("--give")) s.Send(new CanFiles());
             if (!a.Contains("--old")) s.Send(new Displays(0, 0, 100, [new(0, 0, 1080, 1920, "윈도우 1"), new(1080, 0, 1920, 1080, "윈도우 2")]));

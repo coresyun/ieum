@@ -14,12 +14,15 @@ final class MenuController: NSObject, NSMenuDelegate {
     private let autostart = NSMenuItem(title: "로그인할 때 자동 실행", action: nil, keyEquivalent: "")
     private static let edges: [(Edge, String)] = [(.off, "끔"), (.left, "왼쪽"), (.right, "오른쪽"), (.top, "위"), (.bottom, "아래")]
     private var remote = false
+    private var place = Place(edge: .right)
+    private let arrange: ArrangeWindow
     private let icon = StatusIcon()
     private var asking = false
     private var noticeTimer: Timer?
 
     init(link: Link, capture: Capture, monitors: Monitors) {
         self.link = link; self.capture = capture; self.monitors = monitors
+        arrange = ArrangeWindow(board: monitors.big)
         super.init()
         let m = NSMenu()
         m.autoenablesItems = false
@@ -29,6 +32,7 @@ final class MenuController: NSObject, NSMenuDelegate {
         m.addItem(permission)
         let board = NSMenuItem(); board.view = monitors.view
         m.addItem(board)
+        m.addItem(entry("모니터 배치…", #selector(openArrange)))
         m.addItem(.separator())
         switchItem.target = self; switchItem.action = #selector(toggle); switchItem.keyEquivalentModifierMask = [.control, .option]
         m.addItem(switchItem)
@@ -38,8 +42,13 @@ final class MenuController: NSObject, NSMenuDelegate {
         let edgeItem = NSMenuItem(title: "화면 끝으로 넘기기", action: nil, keyEquivalent: ""); edgeItem.submenu = edgeMenu
         m.addItem(edgeItem)
         let saved = UserDefaults.standard
-        apply(Place(edge: Edge(rawValue: saved.string(forKey: "edge") ?? "") ?? .right, shift: saved.double(forKey: "shift")))
+        // 손으로 놓은 자리가 있으면 그 자리, 없으면 고른 쪽에 맞춰 붙인다(0.6까지의 '밀어 놓은 거리'는 쓰지 않는다)
+        let spot = saved.object(forKey: "spotZoom") == nil ? nil : Spot(x: saved.double(forKey: "spotX"), y: saved.double(forKey: "spotY"), zoom: saved.double(forKey: "spotZoom"))
+        monitors.onHint = { [arrange] in arrange.setHint($0) }
+        apply(Place(edge: Edge(rawValue: saved.string(forKey: "edge") ?? "") ?? .right, spot: spot))
         monitors.view.onPlace = { [weak self] in self?.choose($0) }
+        monitors.big.onPlace = { [weak self] in self?.choose($0) }
+        arrange.onReset = { [weak self] in if let s = self { s.choose(Place(edge: s.place.edge == .off ? .right : s.place.edge)) } }
         m.addItem(.separator())
         m.addItem(entry("새 기기 연결…", #selector(pair)))
         autostart.target = self; autostart.action = #selector(toggleAutostart)
@@ -93,6 +102,7 @@ final class MenuController: NSObject, NSMenuDelegate {
     }
 
     private func apply(_ p: Place) {
+        place = p
         for (i, x) in Self.edges.enumerated() { edgeMenu.items[i].state = x.0 == p.edge ? .on : .off }
         capture.setPlace(p)
         monitors.setPlace(p)
@@ -101,7 +111,9 @@ final class MenuController: NSObject, NSMenuDelegate {
     private func choose(_ p: Place) {
         apply(p)
         UserDefaults.standard.set(p.edge.rawValue, forKey: "edge")
-        UserDefaults.standard.set(p.shift, forKey: "shift")
+        for (k, v) in [("spotX", p.spot?.x), ("spotY", p.spot?.y), ("spotZoom", p.spot?.zoom)] {
+            if let v { UserDefaults.standard.set(v, forKey: k) } else { UserDefaults.standard.removeObject(forKey: k) }
+        }
     }
 
     func setNotice(_ text: String?) {
@@ -134,7 +146,9 @@ final class MenuController: NSObject, NSMenuDelegate {
     func closeCode() { if asking { NSApp.abortModal() } }
 
     @objc private func toggle() { capture.toggle() }
-    @objc private func pickEdge(_ sender: NSMenuItem) { choose(Place(edge: Self.edges[sender.tag].0)) }
+    // 끄면 놓아 둔 자리는 그대로 두고, 쪽을 고르면 그쪽 모니터에 맞춰 다시 붙인다
+    @objc private func pickEdge(_ sender: NSMenuItem) { let e = Self.edges[sender.tag].0; choose(Place(edge: e, spot: e == .off ? place.spot : nil)) }
+    @objc private func openArrange() { arrange.show() }
     @objc private func openPermission() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }

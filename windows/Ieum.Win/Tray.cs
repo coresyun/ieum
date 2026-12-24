@@ -35,6 +35,7 @@ sealed class Tray
     Replacement? replacement;
     Displays? mac;                      // 맥이 알려 준 모니터 현황(끊겨도 마지막 모습을 남긴다)
     int shift;                          // 맥에서 이 화면을 가운데에서 옆으로 밀어 놓은 거리
+    Place? place;                       // 맥에서 이 화면을 놓은 자리와 크기(0.7부터 온다. 오면 shift 대신 쓴다)
     string? incoming;                   // 맥에서 온, 아직 넣지 않은 글자
 
     public nint Hwnd { get; }
@@ -71,7 +72,7 @@ sealed class Tray
         clipboard = new ClipboardWin(Hwnd, session);
         clipboard.Listen();
         session.MsgReceived += m => { if (m is ClipText c) { incoming = c.Text; PostMessageW(Hwnd, ClipMsg, 0, 0); } };
-        session.MsgReceived += m => { if (m is Displays d) Ui(() => { mac = d; ShowBoard(); }); if (m is Shift s) Ui(() => { shift = s.Value; ShowBoard(); }); };
+        session.MsgReceived += m => { if (m is Displays d) Ui(() => { mac = d; ShowBoard(); }); if (m is Shift s) Ui(() => { shift = s.Value; ShowBoard(); }); if (m is Place p) Ui(() => { place = p; ShowBoard(); }); };
         session.StateChanged += SetState;
         session.PairCode += (code, answer) => Ui(() => AskCode(code, answer));
         session.PairEnded += () => Ui(EndCode);
@@ -83,11 +84,12 @@ sealed class Tray
     /// <summary>모니터 전체 크기를 맥에 알린다(포인터 속도와 끝 위치 계산용).</summary>
     void SendScreen()
     {
+        session.Send(new CanPlace());
         session.Send(new ScreenInfo(GetSystemMetrics(78), GetSystemMetrics(79)));
         session.Send(Monitors.Read());
     }
 
-    void ShowBoard() => panel.SetBoard(Board.Make(mac, Monitors.Read(), "맥", "윈도우", guide.Connected, true, shift), mac?.Edge ?? 2);
+    void ShowBoard() => panel.SetBoard(Board.Make(mac, Monitors.Read(), "맥", "윈도우", guide.Connected, true, shift, place is { } p ? (p.X, p.Y, p.W, p.H) : null), mac?.Edge ?? 2);
 
     void SetState(LinkState s)
     {
@@ -97,7 +99,7 @@ sealed class Tray
             status = s is Connected ? "맥과 연결됐어요" : "맥을 찾고 있어요";
             clipboard.SetConnected(s is Connected);
             Notify(NIM_MODIFY);
-            if (s is Connected) { mac = null; shift = 0; }      // 다른 맥일 수 있으니 새로 받는다
+            if (s is Connected) { mac = null; shift = 0; place = null; }      // 다른 맥일 수 있으니 새로 받는다
             guide.Link(s, Now);
             Changed();
         });

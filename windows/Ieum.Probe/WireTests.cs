@@ -22,7 +22,7 @@ static partial class SelfTest
         ["button"] = new Button(5, true), ["wheel"] = new Wheel(-120, 0),
         ["key"] = new Key(0x04, true), ["keyUp"] = new Key(0xE0, false),
         ["releaseAll"] = new ReleaseAll(), ["clipText"] = new ClipText("이음 🙂\r\nabc"), ["bye"] = new Bye(4),
-        ["displays"] = SampleMac, ["later"] = new Later(0x55), ["shift"] = new Shift(-420),
+        ["displays"] = SampleMac, ["later"] = new Later(0x55), ["shift"] = new Shift(-420), ["place"] = new Place(-648, 0, 648, 1152), ["canPlace"] = new CanPlace(),
         ["canFiles"] = new CanFiles(), ["dragProbe"] = new DragProbe(), ["dragCancel"] = new DragCancel(7),
         ["dragOffer"] = new DragOffer(0xDEADBEEF, [new("기획안.pdf", false), new("사진", true)]),
         ["fileGet"] = new FileGet(7, 258), ["fileTotal"] = new FileTotal(7, 3, 5_000_000_000),
@@ -64,13 +64,14 @@ static partial class SelfTest
         foreach (var v in Vectors("board").EnumerateArray())
         {
             var h = SampleMac with { Edge = v.GetProperty("edge").GetByte(), Active = v.GetProperty("active").GetByte() };
-            var b = Board.Make(h, v.GetProperty("guest").GetBoolean() ? SampleWin : null, "맥", "윈도우", v.GetProperty("linked").GetBoolean(), v.GetProperty("away").GetBoolean(), v.GetProperty("shift").GetDouble());
+            var b = Board.Make(h, v.GetProperty("guest").GetBoolean() ? SampleWin : null, "맥", "윈도우", v.GetProperty("linked").GetBoolean(), v.GetProperty("away").GetBoolean(), v.GetProperty("shift").GetDouble(),
+                v.TryGetProperty("frame", out var fr) ? (fr[0].GetDouble(), fr[1].GetDouble(), fr[2].GetDouble(), fr[3].GetDouble()) : null);
             static string N(double d) => ((long)Math.Round(d * 10, MidpointRounding.AwayFromZero)).ToString();
             var text = string.Join("|", new[] { N(b.W), N(b.H) }.Concat(b.Boxes.SelectMany(x => new[] { N(x.X), N(x.Y), N(x.W), N(x.H), x.Name, x.Size, x.On ? "1" : "0", x.Linked ? "1" : "0" })));
             Check(text == v.GetProperty("text").GetString(), $"same board as mac: {text} / {v.GetProperty("text").GetString()}");
             boards++;
         }
-        Check(boards == 106, "all boards seen");
+        Check(boards == 111, "all boards seen");
         Throws<WireException>("name too long", () => Wire.Decode([0x04, .. Fill(256, 0x61)]));
     }
 }

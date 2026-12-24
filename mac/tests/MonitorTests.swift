@@ -10,6 +10,7 @@ func monitorTests() {
     m.link.onMsg = { s in
         if case .screenInfo(let w, let h) = s { mon.receive(width: w, height: h) }
         if case .displays(let d) = s { mon.receive(d) }
+        if case .canPlace = s { mon.receivePlaces() }
     }
     let screens = NSScreen.screens.count
     func guest() -> [Board.Box] { mon.view.board.boxes.filter { $0.name.hasPrefix("윈도우") } }
@@ -23,13 +24,16 @@ func monitorTests() {
     check(waitFor(3) { p.has("MSG Displays edge=2 active=0 count=\(screens)") } != nil, "monitors: mac list on windows \(p.out)")
     mon.setRemote(true)
     check(waitFor(3) { p.has("active=255") } != nil && guest().first?.on == true, "monitors: pointer moved to windows")
-    mon.setRemote(false); mon.setPlace(Place(edge: .left, shift: 120))
+    check(waitFor(3) { p.has("MSG Place ") } != nil && p.has("MSG Shift "), "monitors: place told \(p.out)")
+    mon.setRemote(false); mon.setPlace(Place(edge: .left))
     check(waitFor(3) { p.has("edge=1 active=0") } != nil, "monitors: edge change told")
-    check(p.has("MSG Shift 120"), "monitors: shift told \(p.out)")
+    let f = mon.view.frameNow
+    check(waitFor(3) { p.has("MSG Place \(Int(f.minX.rounded())) \(Int(f.minY.rounded())) \(Int(f.width.rounded())) \(Int(f.height.rounded()))") } != nil && f.maxX <= 0.5, "monitors: new place told \(f) \(p.out)")
     dragTests(mon.view)
     let sent = p.out.components(separatedBy: "MSG Displays").count
-    mon.setPlace(Place(edge: .left, shift: 120)); waitFor(0.5) { false }
-    check(p.out.components(separatedBy: "MSG Displays").count == sent, "monitors: nothing sent when unchanged")
+    let places = p.out.components(separatedBy: "MSG Place").count
+    mon.setPlace(Place(edge: .left)); waitFor(0.5) { false }
+    check(p.out.components(separatedBy: "MSG Displays").count == sent && p.out.components(separatedBy: "MSG Place").count == places, "monitors: nothing sent when unchanged")
 
     // 끊겨도 마지막 모습은 남고, 앱을 다시 켜도 기억한다
     p.end()
@@ -43,6 +47,15 @@ func monitorTests() {
     check(m.connected && !old.has("MSG Displays"), "monitors: old windows is not told")
     old.end()
     check(waitFor(4) { !m.connected } != nil, "monitors: old gone")
+
+    // 0.6 윈도우: 자리를 통째로 받을 줄 모르므로 보내면 끊긴다 → 쪽과 민 거리만 알린다
+    let six = Probe.peer(m, data, ["--v6"])
+    check(waitFor(8) { m.connected && six.has("MSG Displays") } != nil, "monitors: 0.6 windows connects")
+    mon.setPlace(Place(edge: .top)); waitFor(1) { false }
+    check(m.connected && six.has("MSG Shift") && six.has("edge=3") && !six.has("MSG Place"), "monitors: 0.6 windows gets side and shift only \(six.out)")
+    six.end()
+    check(waitFor(4) { !m.connected } != nil, "monitors: 0.6 gone")
+    mon.setPlace(Place(edge: .left))
 
     // 나중 버전의 모르는 소식이 와도 끊기지 않는다
     let next = Probe.peer(m, data, ["--later"])
@@ -77,17 +90,43 @@ private func dragTests(_ v: BoardView) {
         send(.leftMouseDown, grab)
         let to = NSPoint(x: grab.x + mac.x - whole.x + dx, y: grab.y + mac.y - whole.y + dy)
         send(.leftMouseDragged, NSPoint(x: (grab.x + to.x) / 2, y: (grab.y + to.y) / 2)); send(.leftMouseDragged, to); send(.leftMouseUp, to)
-        check(placed.last == Place(edge: e), "drag: to \(e) \(placed)")
+        check(placed.last?.edge == e && placed.last?.spot != nil, "drag: to \(e) \(placed)")
     }
     let n = placed.count
     send(.leftMouseDown, grab); send(.leftMouseDragged, NSPoint(x: 300, y: 10)); v.removeFromSuperview(); send(.leftMouseUp, grab)
     check(placed.count == n, "drag: closing the menu cancels")
 
-    // 밀기와 붙이기: 맥 100×100, 윈도우 60×40, 1칸 = 10
-    let m = NSRect(x: 0, y: 0, width: 100, height: 100)
-    func t(_ x: CGFloat, _ y: CGFloat) -> Place { BoardView.target(windows: NSRect(x: x - 30, y: y - 20, width: 60, height: 40), mac: m, scale: 0.1) }
-    check(t(140, 53) == Place(edge: .right) && t(140, 47) == Place(edge: .right), "drag: snaps to the middle")
-    check(t(140, 65) == Place(edge: .right, shift: 150) && t(-60, 36) == Place(edge: .left, shift: -140), "drag: slides along the side")
-    check(t(140, 78) == Place(edge: .right, shift: 300) && t(140, 24) == Place(edge: .right, shift: -300), "drag: snaps to flush edges")
-    check(t(140, 109) == Place(edge: .right, shift: 590) && t(70, -60) == Place(edge: .top, shift: 200), "drag: far along, top")
+    // 큰 그림: 방향키로 조금씩, 모서리로 크기. 맥 모니터 둘(위 2752×1152, 아래 1680×1092)과 세로 윈도우
+    let two = [CGRect(x: 0, y: 0, width: 2752, height: 1152), CGRect(x: 561, y: 1152, width: 1680, height: 1092)], win = CGSize(width: 1080, height: 1920)
+    let big = BoardView(frame: NSRect(x: 0, y: 0, width: 640, height: 380), roomy: true)
+    var at = Place(edge: .right), got: [Place] = []
+    func show() {
+        big.show(at, macs: 2, screens: two, guest: win) { p in
+            let f = Layout.frame(p, screens: two, guest: win)
+            return .make(host: sampleMac, guest: Displays(list: [Monitor(x: 0, y: 0, w: 1080, h: 1920, name: "윈도우")]), hostName: "맥", guestName: "윈도우", linked: true, hostAway: false, frame: (f.minX, f.minY, f.width, f.height))
+        }
+    }
+    func spot(_ x: Double, _ y: Double, _ z: Double) -> Bool { got.last.flatMap(\.spot).map { abs($0.x - x) < 0.01 && abs($0.y - y) < 0.01 && abs($0.zoom - z) < 0.002 } ?? false }
+    big.onPlace = { got.append($0); at = $0; show() }
+    show()
+    check(big.frameNow == CGRect(x: 2752, y: 0, width: 648, height: 1152), "arrange: starts fitted to the wide screen \(big.frameNow)")
+    big.nudge(0, 1); check(got.count == 1 && got.last?.edge == .right && spot(2752, 1, 0.6), "arrange: arrow key moves one point \(got)")
+    big.nudge(0, 10); check(spot(2752, 11, 0.6), "arrange: shift arrow moves ten")
+    big.nudge(5, 0); check(got.count == 2, "arrange: cannot leave the side it sticks to")
+    big.nudge(0, -11); check(spot(2752, 0, 0.6), "arrange: and back")
+    guard let h = big.handle else { check(false, "arrange: has a size handle"); return }
+    check(v.handle == nil, "arrange: no handle in the menu")
+    let corner = NSPoint(x: h.midX, y: h.midY)
+    big.grab(corner); big.pull(NSPoint(x: corner.x + 30, y: corner.y + 30)); big.drop()
+    check(spot(2752, 0, 0.758), "arrange: corner makes it bigger, still stuck to the screen \(String(describing: got.last))")
+    guard let h2 = big.handle else { check(false, "arrange: handle follows"); return }
+    check(h2.midX > h.midX + 10, "arrange: handle moved with the corner")
+    big.grab(NSPoint(x: h2.midX, y: h2.midY)); big.pull(NSPoint(x: h2.midX - 29, y: h2.midY - 29)); big.drop()
+    check(spot(2752, 0, 0.6), "arrange: near the screen height it fits exactly \(String(describing: got.last))")
+    let before = got.count
+    big.grab(NSPoint(x: 5, y: 5)); big.pull(NSPoint(x: 80, y: 80)); big.drop()
+    check(got.count == before, "arrange: empty space does nothing")
+    check(Monitors.hint(big.frameNow, two, ["A", "B"]) == "A 오른쪽 끝 전체가 윈도우와 이어져요.", "hint: whole edge")
+    check(Monitors.hint(CGRect(x: 2752, y: 300, width: 648, height: 1152), two, ["A", "B"]) == "A 오른쪽 끝의 맞닿은 부분이 윈도우와 이어져요.", "hint: part of an edge")
+    check(Monitors.hint(CGRect(x: 2241, y: 1152, width: 614.25, height: 1092), two, ["A", "B"]) == "A 아래쪽, B 오른쪽 끝이 윈도우와 이어져요.", "hint: two screens")
 }

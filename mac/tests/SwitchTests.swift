@@ -53,7 +53,7 @@ private final class Rig {
 private func near(_ a: UInt16, _ b: Int, _ tol: Int) -> Bool { abs(Int(a) - b) <= tol }
 
 func switchTests() {
-    carryTests(); keyMapTests(); edgeTests(); stateTests(); switcherTests()
+    carryTests(); keyMapTests(); edgeTests(); sidesTests(); stateTests(); switcherTests()
 }
 
 /// 파일을 끌고 넘어가고 넘어오기.
@@ -131,41 +131,97 @@ private func keyMapTests() {
 }
 
 private func edgeTests() {
-    func c(_ x: Double, _ y: Double, _ dx: Double, _ dy: Double, _ s: [CGRect], _ e: Edge) -> Double? {
-        EdgeGeometry.crossing(at: CGPoint(x: x, y: y), delta: CGVector(dx: dx, dy: dy), screens: s, edge: e)
-    }
-    func is_(_ v: Double?, _ w: Double) -> Bool { v.map { abs($0 - w) < 0.01 } ?? false }
-    check(is_(c(1511, 491, 5, 0, one, .right), 0.5), "right edge middle")
-    check(c(1511, 491, -5, 0, one, .right) == nil, "moving inward")
-    check(c(1511, 3, 5, 0, one, .right) == nil && c(1511, 979, 5, 0, one, .right) == nil, "corners excluded")
-    check(c(1500, 491, 5, 0, one, .right) == nil, "not at the edge")
-    check(c(1511, 491, 5, 0, one, .off) == nil && c(1511, 491, 5, 0, one, .left) == nil, "off / other edge")
-    check(is_(c(0, 491, -5, 0, one, .left), 0.5) && is_(c(756, 0, 0, -5, one, .top), 0.5) && is_(c(756, 981, 0, 5, one, .bottom), 0.5), "other edges")
-    let side = one + [CGRect(x: 1512, y: 0, width: 1920, height: 1080)]
-    check(c(1511, 491, 5, 0, side, .right) == nil && is_(c(3431, 540, 5, 0, side, .right), 0.5), "two side by side")
-    let part = one + [CGRect(x: 1512, y: 0, width: 800, height: 500)]
-    check(c(1511, 300, 5, 0, part, .right) == nil && c(1511, 700, 5, 0, part, .right) != nil, "partly covered edge")
-    let stack = one + [CGRect(x: 0, y: -1080, width: 1512, height: 1080)]
-    check(c(756, 0, 0, -5, stack, .top) == nil && is_(c(756, -1080, 0, -5, stack, .top), 0.5), "stacked screens")
-    check(c(9999, 9999, 5, 0, one, .right) == nil, "outside every screen")
     check(EdgeGeometry.point(on: one[0], edge: .right, fraction: 0.5) == CGPoint(x: 1509, y: 491), "return point")
-
-    // 옆으로 밀어 놓은 윈도우: 같은 높이로 넘어가고 같은 높이로 돌아온다
-    let win = CGSize(width: 1920, height: 1080)
-    func level(_ x: Double, _ y: Double, _ s: [CGRect], _ e: Edge, _ shift: Double) -> Double { EdgeGeometry.level(CGPoint(x: x, y: y), screens: s, edge: e, shift: shift, guest: win) }
-    // 맥 0...982, 가운데 491. 200 내려 놓으면 윈도우는 151...1231
-    check(abs(level(1511, 691, one, .right, 200) - 0.5) < 0.001 && abs(level(0, 691, one, .left, 200) - 0.5) < 0.001, "level follows the shift")
-    check(level(1511, 20, one, .right, 200) == 0, "above the windows screen enters at its top")
-    check(abs(level(756 + 300, 0, one, .top, 300) - 0.5) < 0.001 && abs(level(756 - 300, 981, one, .bottom, -300) - 0.5) < 0.001, "level along top and bottom")
-    for (e, s) in [(Edge.right, 200.0), (.left, -150), (.top, 400), (.bottom, -400)] { for f in [0.4, 0.5, 0.6] {
-        let p = EdgeGeometry.back(f, screens: one, edge: e, shift: s, guest: win)!
-        check(abs(level(p.x, p.y, one, e, s) - f) < 0.002, "there and back \(e) \(f)")
-    } }
-    check(EdgeGeometry.back(1, screens: one, edge: .right, shift: 200, guest: win) == CGPoint(x: 1509, y: 981), "below the mac comes back at its bottom")
-    check(EdgeGeometry.back(0.5, screens: one, edge: .off, shift: 200, guest: win) == nil && EdgeGeometry.back(0.5, screens: [], edge: .right, shift: 1, guest: win) == nil, "nowhere to go back")
+    let win = CGSize(width: 1080, height: 1920)
     let two = [CGRect(x: 0, y: 0, width: 2752, height: 1152), CGRect(x: 561, y: 1152, width: 1680, height: 1092)]
-    check(EdgeGeometry.back(0.9, screens: two, edge: .right, shift: 600, guest: win).map { $0.x == 2238 && $0.y > 1152 } ?? false, "comes back to the screen at that height")
-    check(EdgeGeometry.back(0.5, screens: side, edge: .right, shift: 10, guest: win).map { $0.x == 3429 } ?? false, "side by side: outer screen wins")
+    func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 0.01 }
+    func same(_ a: CGRect, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> Bool { near(a.minX, x) && near(a.minY, y) && near(a.width, w) && near(a.height, h) }
+    func frame(_ e: Edge, _ s: [CGRect], _ spot: Spot? = nil) -> CGRect { Layout.frame(Place(edge: e, spot: spot), screens: s, guest: win) }
+
+    // 손대지 않았을 때: 그쪽 맨 바깥 모니터에 높이(또는 폭)를 맞춰 붙는다
+    check(same(frame(.right, one), 1512, 0, 982 * 1080 / 1920, 982) && same(frame(.left, one), -982 * 1080 / 1920, 0, 982 * 1080 / 1920, 982), "preset right and left fit the height")
+    check(same(frame(.top, one), 0, -1512 * 1920 / 1080, 1512, 1512 * 1920 / 1080) && same(frame(.bottom, one), 0, 982, 1512, 1512 * 1920 / 1080), "preset top and bottom fit the width")
+    check(same(frame(.right, two), 2752, 0, 648, 1152), "wide monitor: its whole right edge meets windows \(frame(.right, two))")
+    check(same(frame(.bottom, two), 561, 2244, 1680, 1680 * 1920 / 1080), "preset bottom goes under the lower screen")
+    check(same(frame(.off, two), 2752, 0, 648, 1152), "off is drawn on the right")
+    let stack = [CGRect(x: 0, y: 0, width: 1000, height: 500), CGRect(x: 0, y: 500, width: 1000, height: 500)]
+    check(same(frame(.right, stack), 1000, 0, 562.5, 1000), "two screens ending at the same line share windows")
+    check(frame(.right, []).size == win, "no screen")
+
+    // 넘어가기: 맞닿은 곳에서만, 그 자리의 높이대로
+    func c(_ x: Double, _ y: Double, _ dx: Double, _ dy: Double, _ s: [CGRect], _ g: CGRect) -> (side: Edge, f: Double)? {
+        Layout.cross(at: CGPoint(x: x, y: y), delta: CGVector(dx: dx, dy: dy), screens: s, guest: g)
+    }
+    func hit(_ v: (side: Edge, f: Double)?, _ e: Edge, _ f: Double) -> Bool { v.map { $0.side == e && abs($0.f - f) < 0.002 } ?? false }
+    let r1 = frame(.right, one)
+    check(hit(c(1511, 491, 5, 0, one, r1), .right, 0.5), "right edge middle")
+    check(c(1511, 491, -5, 0, one, r1) == nil && c(1500, 491, 5, 0, one, r1) == nil, "moving inward, not at the edge")
+    check(c(1511, 3, 5, 0, one, r1) == nil && c(1511, 979, 5, 0, one, r1) == nil, "corners excluded")
+    check(c(0, 491, -5, 0, one, r1) == nil && c(756, 0, 0, -5, one, r1) == nil, "other edges are walls")
+    check(hit(c(0, 491, -5, 0, one, frame(.left, one)), .left, 0.5) && hit(c(756, 0, 0, -5, one, frame(.top, one)), .top, 0.5) && hit(c(756, 981, 0, 5, one, frame(.bottom, one)), .bottom, 0.5), "other sides")
+    check(c(9999, 9999, 5, 0, one, r1) == nil, "outside every screen")
+    let w2 = frame(.right, two)
+    check(hit(c(2751, 576, 5, 0, two, w2), .right, 0.5) && hit(c(2751, 100, 5, 0, two, w2), .right, 100.0 / 1152) && hit(c(2751, 1100, 5, 0, two, w2), .right, 1100.0 / 1152), "wide monitor: top to bottom maps to windows top to bottom")
+    check(c(2240, 1700, 5, 0, two, w2) == nil, "the other screen's edge is a wall")
+    // 아래 모니터 오른쪽에 붙인 윈도우: 위 모니터의 튀어나온 아랫변과도 맞닿는다
+    let low = frame(.right, two, Spot(x: 2241, y: 1152, zoom: 1092.0 / 1920))
+    check(same(low, 2241, 1152, 614.25, 1092), "placed by hand \(low)")
+    check(hit(c(2240, 1698, 5, 0, two, low), .right, 0.5) && c(2751, 576, 5, 0, two, low) == nil, "crosses from the screen it touches")
+    check(hit(c(2500, 1151, 0, 5, two, low), .bottom, 259 / 614.25) && c(2800, 1151, 0, 5, two, low) == nil, "crosses down from the overhang")
+    check(Layout.sides(low, two) == [.right, .bottom] && Layout.sides(w2, two) == [.right], "sides that touch")
+    // 일부만 맞닿게 내려 놓음: 맞닿은 높이에서만 넘어간다
+    let part = frame(.right, one, Spot(x: 1512, y: 600, zoom: 0.5))
+    check(same(part, 1512, 600, 540, 960) && c(1511, 300, 5, 0, one, part) == nil && hit(c(1511, 840, 5, 0, one, part), .right, 0.25), "partly touching")
+
+    // 돌아오기: 같은 자리로. 맞닿지 않은 높이면 가장 가까운 끝으로
+    for (g, s, e) in [(r1, one, Edge.right), (frame(.left, one), one, .left), (frame(.top, one), one, .top), (frame(.bottom, one), one, .bottom), (w2, two, .right), (low, two, .right), (low, two, .bottom)] { for f in [0.2, 0.5, 0.8] {
+        guard let p = Layout.back(e, f, screens: s, guest: g) else { check(false, "back \(e) \(f)"); continue }
+        let d: CGVector = e == .right ? CGVector(dx: 5, dy: 0) : e == .left ? CGVector(dx: -5, dy: 0) : e == .top ? CGVector(dx: 0, dy: -5) : CGVector(dx: 0, dy: 5)
+        let q = CGPoint(x: e == .right ? p.x + 2 : e == .left ? p.x - 3 : p.x, y: e == .bottom ? p.y + 2 : e == .top ? p.y - 3 : p.y)
+        check(hit(Layout.cross(at: q, delta: d, screens: s, guest: g), e, f), "there and back \(e) \(f) \(p)")
+    } }
+    check(Layout.back(.right, 1, screens: one, guest: part).map { $0.x == 1509 && $0.y == 981 } ?? false, "below the mac comes back at its bottom")
+    check(Layout.back(.left, 0.5, screens: one, guest: r1) == nil && Layout.back(.right, 0.5, screens: [], guest: r1) == nil, "nowhere to go back")
+
+    // 끌어다 놓기: 어디에 놓아도 모니터와 겹치지 않고 어느 한 모니터에 붙는다
+    func ok(_ g: CGRect, _ s: [CGRect]) -> Bool { !s.contains { $0.intersection(g).width > 0.01 && $0.intersection(g).height > 0.01 } && !Layout.sides(g, s).isEmpty }
+    var bad = 0
+    for x in stride(from: -1500.0, through: 4000, by: 250) { for y in stride(from: -2500.0, through: 3000, by: 250) { for (w, h) in [(648.0, 1152.0), (1920, 1080), (300, 200)] {
+        let g = Layout.settle(CGRect(x: x, y: y, width: w, height: h), screens: two)
+        if !ok(g, two) || g.width != w || g.height != h { bad += 1 }
+    } } }
+    check(bad == 0, "settled boxes touch a screen and overlap none (\(bad) bad)")
+    check(same(Layout.settle(CGRect(x: 2760, y: 300, width: 648, height: 1152), screens: two), 2752, 300, 648, 1152), "pulled to the nearest edge, keeps its height")
+    check(same(Layout.settle(CGRect(x: 2760, y: 12, width: 648, height: 1152), screens: two, snap: 20), 2752, 0, 648, 1152), "snaps flush with the screen")
+    check(same(Layout.settle(CGRect(x: 2760, y: 12, width: 648, height: 1152), screens: two), 2752, 12, 648, 1152), "no snapping for fine steps")
+    check(same(Layout.settle(CGRect(x: 2760, y: 240, width: 648, height: 700), screens: two, snap: 20), 2752, 226, 648, 700), "snaps to the middle")
+    check(same(Layout.settle(CGRect(x: 2241, y: 900, width: 614.25, height: 1092), screens: two), 2241, 1152, 614.25, 1092), "cannot slide into another screen")
+    check(same(Layout.settle(CGRect(x: 1600, y: 900, width: 540, height: 960), screens: one), 1512, 742, 540, 960), "a quarter stays touching")
+
+    // 크기 바꾸기: 붙은 변은 그대로 두고, 옆 모니터 높이에 가까우면 딱 맞춘다
+    check(near(Layout.snapZoom(0.61, frame: w2, guest: win, screens: two, within: 30), 0.6) && near(Layout.snapZoom(0.7, frame: w2, guest: win, screens: two, within: 30), 0.7), "zoom snaps to the screen height")
+    check(Layout.snapZoom(9, frame: w2, guest: win, screens: two, within: 0) == 4 && Layout.snapZoom(0.01, frame: w2, guest: win, screens: two, within: 0) == 0.2, "zoom limits")
+    check(same(Layout.resized(w2, zoom: 0.8, guest: win, screens: two), 2752, 0, 864, 1536), "grows away from the mac")
+    let l2 = frame(.left, two)
+    check(same(l2, -648, 0, 648, 1152) && same(Layout.resized(l2, zoom: 0.8, guest: win, screens: two), -864, 0, 864, 1536), "on the left it grows leftwards")
+    check(Layout.legacy(w2, screens: two).edge == 2 && Layout.legacy(l2, screens: two).edge == 1 && Layout.legacy(frame(.top, one), screens: one).edge == 3 && Layout.legacy(frame(.bottom, one), screens: one).edge == 4, "side told to older windows")
+    check(Layout.legacy(part, screens: one).shift == 589 && Layout.legacy(r1, screens: one).shift == 0, "shift told to older windows")
+}
+
+/// 여러 쪽이 맞닿은 윈도우: 들어온 쪽이 아닌 쪽으로도 돌아갈 수 있다.
+private func sidesTests() {
+    var s = SwitchState(); s.screen = (1001, 1001); s.sides = [.right, .bottom]
+    check(s.enter(at: 0.25, side: .bottom) == [.enter(x: 16384, y: 0)], "enters through the top when windows is below")
+    _ = s.move(dx: 0, dy: 100); _ = s.move(dx: 0, dy: -130)
+    check(s.wantsBack && s.pushSide == .bottom && abs(s.fraction - 0.25) < 0.001, "pushes back up \(s.push)")
+    _ = s.move(dx: 0, dy: 500)
+    check(!s.wantsBack, "moving in forgets the push")
+    _ = s.move(dx: -300, dy: 0)
+    check(s.wantsBack && s.pushSide == .right && abs(s.fraction - 0.5) < 0.001, "pushes out the left side \(s.push) \(s.fraction)")
+    _ = s.move(dx: 2000, dy: 0); _ = s.move(dx: 100, dy: 0)
+    check(!s.wantsBack, "a side that touches nothing is a wall")
+    s.sides = []
+    _ = s.move(dx: -3000, dy: 0); check(!s.wantsBack, "off: no way back by pushing")
 }
 
 private func stateTests() {
@@ -246,7 +302,7 @@ private func switcherTests() {
     check(!d.s.remote, "no crossing while dragging")
 
     // 옆으로 밀어 놓기 + 배율 150%인 4K
-    let k = Rig(); k.s.setScreen(width: 3840, height: 2160); k.s.setScale(150); k.s.place = Place(edge: .right, shift: 200)
+    let k = Rig(); k.s.setScreen(width: 3840, height: 2160); k.s.setScale(150); k.s.place = Place(edge: .right, spot: Spot(x: 1512, y: -29, zoom: 1))
     // 맥에서 본 크기 2560×1440 → 세로 -29...1411
     _ = k.move(30, 0, at: CGPoint(x: 1511, y: 691))
     if case .enter(let x, let y)? = k.sent.last { check(x == 0 && near(y, 32767, 60), "shifted: enters at the same height \(y)") } else { check(false, "shifted enter") }

@@ -21,23 +21,29 @@ struct Board: Equatable {
     var boxes: [Box], w: Double, h: Double
 
     /// host는 마우스·키보드가 붙은 쪽, guest는 넘어가는 쪽. 끊겼으면 away 쪽을 점선으로 그린다. 정보가 없으면 이름만 있는 한 대로 그린다.
-    /// shift는 guest를 가운데에서 옆으로 민 거리(host 좌표).
-    static func make(host: Displays?, guest: Displays?, hostName: String, guestName: String, linked: Bool, hostAway: Bool, shift: Double = 0) -> Board {
-        func place(_ d: Displays?, _ name: String) -> (r: [(x: Double, y: Double, w: Double, h: Double)], w: Double, h: Double) {
+    /// shift는 guest를 가운데에서 옆으로 민 거리(host 좌표). frame이 있으면 그 대신 guest 전체를 그 자리와 크기(host 좌표)로 놓는다.
+    static func make(host: Displays?, guest: Displays?, hostName: String, guestName: String, linked: Bool, hostAway: Bool, shift: Double = 0,
+                     frame: (x: Double, y: Double, w: Double, h: Double)? = nil) -> Board {
+        func place(_ d: Displays?, _ name: String) -> (r: [(x: Double, y: Double, w: Double, h: Double)], w: Double, h: Double, x0: Double, y0: Double, k: Double) {
             let k = 100 / Double(max(d?.scale ?? 100, 1))
             let l = d?.list ?? [Monitor(x: 0, y: 0, w: 1920, h: 1080, name: name)]
             let x0 = l.map { Double($0.x) }.min()!, y0 = l.map { Double($0.y) }.min()!
             let r = l.map { (x: (Double($0.x) - x0) * k, y: (Double($0.y) - y0) * k, w: Double($0.w) * k, h: Double($0.h) * k) }
-            return (r, r.map { $0.x + $0.w }.max()!, r.map { $0.y + $0.h }.max()!)
+            return (r, r.map { $0.x + $0.w }.max()!, r.map { $0.y + $0.h }.max()!, x0, y0, k)
         }
-        let a = place(host, hostName), b = place(guest, guestName), gap = max(a.w, b.w) * 0.07
-        var ax = 0.0, ay = 0.0, bx = 0.0, by = 0.0
-        switch host?.edge ?? 0 {
+        let a = place(host, hostName), gap: Double
+        var b = place(guest, guestName), ax = 0.0, ay = 0.0, bx = 0.0, by = 0.0
+        gap = max(a.w, b.w) * 0.07
+        if let f = frame, host != nil {
+            let fx = (f.x - a.x0) * a.k, fy = (f.y - a.y0) * a.k, sx = f.w * a.k / b.w, sy = f.h * a.k / b.h
+            b.r = b.r.map { (x: $0.x * sx, y: $0.y * sy, w: $0.w * sx, h: $0.h * sy) }; b.w = f.w * a.k; b.h = f.h * a.k
+            ax = max(0, -fx); ay = max(0, -fy); bx = fx + ax; by = fy + ay
+        } else { switch host?.edge ?? 0 {
         case 1: ax = b.w + gap; (ay, by) = along(a.h, b.h, shift)
         case 3: ay = b.h + gap; (ax, bx) = along(a.w, b.w, shift)
         case 4: by = a.h + gap; (ax, bx) = along(a.w, b.w, shift)
         default: bx = a.w + gap; (ay, by) = along(a.h, b.h, shift)
-        }
+        } }
         let onHost = !linked ? !hostAway : host.map { $0.active != Displays.none } ?? false
         var boxes: [Box] = []
         func add(_ d: Displays?, _ p: [(x: Double, y: Double, w: Double, h: Double)], _ name: String, _ ox: Double, _ oy: Double, on: Bool, linked: Bool) {

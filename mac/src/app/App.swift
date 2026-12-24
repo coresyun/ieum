@@ -54,6 +54,7 @@ final class App: NSObject, NSApplicationDelegate {
             switch m {
             case .screenInfo(let w, let h): capture!.setScreen(width: w, height: h); monitors!.receive(width: w, height: h)
             case .displays(let d): capture!.setScale(d.scale); monitors!.receive(d)
+            case .canPlace: monitors!.receivePlaces()
             case .clipText(let t): clipboard!.receive(t)
             default: break
             }

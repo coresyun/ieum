@@ -12,7 +12,7 @@ let wireSamples: [(String, Msg)] = [
     ("button", .button(5, down: true)), ("wheel", .wheel(dy: -120, dx: 0)),
     ("key", .key(usage: 0x04, down: true)), ("keyUp", .key(usage: 0xE0, down: false)),
     ("releaseAll", .releaseAll), ("clipText", .clipText("이음 🙂\r\nabc")), ("bye", .bye(4)),
-    ("displays", .displays(sampleMac)), ("later", .later(0x55)), ("shift", .shift(-420)),
+    ("displays", .displays(sampleMac)), ("later", .later(0x55)), ("shift", .shift(-420)), ("place", .place(x: -648, y: 0, w: 648, h: 1152)), ("canPlace", .canPlace),
     ("canFiles", .canFiles), ("dragProbe", .dragProbe), ("dragCancel", .dragCancel(7)),
     ("dragOffer", .dragOffer(id: 0xDEADBEEF, items: [DragItem(name: "기획안.pdf", dir: false), DragItem(name: "사진", dir: true)])),
     ("fileGet", .fileGet(id: 7, item: 258)), ("fileTotal", .fileTotal(id: 7, files: 3, bytes: 5_000_000_000)),
@@ -74,6 +74,15 @@ func boardTests() {
         check(r.boxes.allSatisfy { $0.x >= -0.001 && $0.y >= -0.001 && $0.x + $0.w <= r.w + 0.001 && $0.y + $0.h <= r.h + 0.001 }, "shifted board fits \(edge) \(shift)")
         cases.append(["edge": edge, "active": 1, "linked": true, "guest": true, "away": false, "shift": shift, "text": boardText(r)])
     } }
+    // 자리를 통째로 받은 그림: 맥 좌표 그대로 놓고, 윈도우는 그 크기에 맞춘다
+    let fr = Board.make(host: sampleMac, guest: sampleWin, hostName: "맥", guestName: "윈도우", linked: true, hostAway: false, frame: (2752, 0, 648, 1152))
+    check(fr.w == 3400 && fr.h == 2244 && fr.boxes[0].x == 0 && fr.boxes[2].x == 2752 && fr.boxes[2].y == 0 && abs(fr.boxes[2].w - 648) < 0.01 && abs(fr.boxes[2].h - 1152) < 0.01, "board with a frame \(fr)")
+    for f in [(2752.0, 0.0, 648.0, 1152.0), (-648, 0, 648, 1152), (2241, 1152, 614.25, 1092), (561, -900, 506.25, 900), (300.5, 2244, 1080, 1920)] {
+        let r = Board.make(host: sampleMac, guest: sampleWin, hostName: "맥", guestName: "윈도우", linked: true, hostAway: false, frame: f)
+        check(r.boxes.allSatisfy { $0.x >= -0.001 && $0.y >= -0.001 && $0.x + $0.w <= r.w + 0.001 && $0.y + $0.h <= r.h + 0.001 }, "framed board fits \(f)")
+        check(abs(r.boxes[2].x - r.boxes[0].x - f.0) < 0.01 && abs(r.boxes[2].y - r.boxes[0].y - f.1) < 0.01, "framed board keeps the offset \(f)")
+        cases.append(["edge": 2, "active": 1, "linked": true, "guest": true, "away": false, "shift": 0, "frame": [f.0, f.1, f.2, f.3], "text": boardText(r)])
+    }
     for edge in 0...4 { for active in [0, 1, 255] { for linked in [true, false] { for (g, a) in [(sampleWin, false), (nil, false), (sampleWin, true)] as [(Displays?, Bool)] {
         var h = sampleMac; h.edge = UInt8(edge); h.active = UInt8(active)
         let r = make(h, g, linked: linked, hostAway: a)

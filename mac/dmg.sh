@@ -1,5 +1,5 @@
 #!/bin/zsh
-# 맥 설치 파일 만들기: zsh mac/dmg.sh [이음.app 경로] → 설치파일/이음 0.6.1 (Mac).dmg
+# 맥 설치 파일 만들기: zsh mac/dmg.sh [이음.app 경로] → 설치파일/이음 0.7 (Mac).dmg
 # 창 모양은 Finder로 정하므로 만드는 동안 설치 창이 잠깐 열렸다 닫힌다.
 set -e
 cd "${0:A:h}"

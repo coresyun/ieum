@@ -22,6 +22,10 @@ public sealed record ClipText(string Text) : Msg;
 public sealed record Bye(byte Reason) : Msg;
 /// <summary>맥에서 윈도우를 가운데에서 옆으로 밀어 놓은 거리(맥 좌표). 0이면 가운데.</summary>
 public sealed record Shift(int Value) : Msg;
+/// <summary>윈도우 화면 전체를 놓은 자리와 크기(맥 좌표). CanPlace를 보낸 상대에게만 온다.</summary>
+public sealed record Place(int X, int Y, int W, int H) : Msg;
+/// <summary>Place를 알아듣는 앱임.</summary>
+public sealed record CanPlace : Msg;
 /// <summary>끌고 있는 파일이나 폴더 하나.</summary>
 public readonly record struct DragItem(string Name, bool Dir);
 /// <summary>파일을 주고받는 소식.</summary>
@@ -84,6 +88,8 @@ public static class Wire
         FileData d => [.. U32(0x49, d.Id), .. d.Bytes],
         FileDone d => [.. U32(0x4A, d.Id), .. L16(d.Item), B(!d.Ok)],
         FileAck a => [.. U32(0x4B, a.Id), .. L64(a.Bytes)],
+        Place p => [.. U32(0x4C, (uint)p.X), .. U32(0, (uint)p.Y).AsSpan(1), .. U32(0, (uint)p.W).AsSpan(1), .. U32(0, (uint)p.H).AsSpan(1)],
+        CanPlace => [0x4D, 1],
         Later l => [l.Type],
         _ => throw new WireException("모르는 메시지"),
     };
@@ -124,7 +130,9 @@ public static class Wire
                 return new FileData(R32(b), b[4..].ToArray());
             case 0x4A: Need(b, 7); return new FileDone(R32(b), R16(b[4..]), b[6] == 0);
             case 0x4B: Need(b, 12); return new FileAck(R32(b), R64(b[4..]));
-            case >= 0x4C and <= 0x6F: return new Later(d[0]);
+            case 0x4C: Need(b, 16); return new Place((int)R32(b), (int)R32(b[4..]), (int)R32(b[8..]), (int)R32(b[12..]));
+            case 0x4D: if (b.IsEmpty) throw new WireException("잘림"); return new CanPlace();
+            case >= 0x4E and <= 0x6F: return new Later(d[0]);
             default: throw new WireException($"모르는 종류 0x{d[0]:x2}");
         }
     }

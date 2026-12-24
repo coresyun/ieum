@@ -14,9 +14,7 @@ enum Blocked { case notConnected, secureInput }
 
 /// 맥에서 가로챈 입력을 맥에 둘지 윈도우로 보낼지 정한다. 한 스레드에서만 부른다.
 final class Switcher {
-    var place = Place(edge: .right) { didSet { state.edge = edge; push = 0 } }
-    private var edge: Edge { place.edge }
-    private var shift: Double { place.shift }
+    var place = Place(edge: .right) { didSet { known = nil; push = 0; if place.edge == .off { state.sides = [] } } }
     var secureInput: () -> Bool = { false }
     var buttonsDown: () -> Bool = { false }
     var screens: () -> [CGRect] = { [] }
@@ -41,7 +39,8 @@ final class Switcher {
     private var state = SwitchState()
     private var connected = false
     private var push = 0.0
-    private var from: CGRect?                       // 넘어올 때 있던 맥 화면
+    private var known: (screens: [CGRect], guest: CGSize, frame: CGRect)?      // 마지막으로 계산한 윈도우 자리
+    private var pushSide = Edge.right
     private var hotkeyHeld = false
     private var carried: UInt32?                    // 맥에서 끌고 간 파일
     private var incoming: (id: UInt32, items: [DragItem])?      // 윈도우에서 끌고 있는 파일
@@ -59,11 +58,20 @@ final class Switcher {
 
     func setScreen(width: Int32, height: Int32) { if width > 1, height > 1 { state.screen = (width, height) } }
 
+    /// 윈도우 상자(맥 좌표). 화면 끝으로 넘기지 않거나 윈도우 크기를 모르면 nil. 돌아올 수 있는 쪽도 함께 맞춰 둔다.
+    private func frame(_ all: [CGRect]) -> CGRect? {
+        guard place.edge != .off, state.screen != nil, !all.isEmpty else { return nil }
+        if let k = known, k.screens == all, k.guest == guest { return k.frame }
+        let f = Layout.frame(place, screens: all, guest: guest)
+        known = (all, guest, f); state.sides = Layout.sides(f, all)
+        return f
+    }
+
     /// 윈도우 배율(%).
     func setScale(_ percent: UInt16) { state.scale = Double(min(max(percent, 50), 500)) / 100 }
     private var guest: CGSize { CGSize(width: Double(state.screen?.w ?? 1) / state.scale, height: Double(state.screen?.h ?? 1) / state.scale) }
 
-    func toggle() { if state.remote { leave(at: nil) } else { enter(nil, on: nil) } }
+    func toggle() { if state.remote { leave(at: nil) } else { enter(nil) } }
 
     /// 가끔 불러 준다. 비밀번호 칸이 열리면 키가 이 앱에 오지 않으므로 바로 맥으로 돌아온다.
     func poll() {
@@ -87,16 +95,16 @@ final class Switcher {
 
     // MARK: 넘어가기·돌아오기
 
-    private func enter(_ fraction: Double?, on screen: CGRect?, carrying offer: Msg? = nil) {
+    private func enter(_ at: (side: Edge, f: Double)?, carrying offer: Msg? = nil) {
         push = 0
-        guard connected, state.screen != nil else { if fraction == nil { onBlocked?(.notConnected) }; return }
+        guard connected, state.screen != nil else { if at == nil { onBlocked?(.notConnected) }; return }
         guard !secureInput() else { onBlocked?(.secureInput); return }
         guard offer != nil || !buttonsDown() else { return }
-        from = screen; wheelX = 0; wheelY = 0
+        _ = frame(screens()); wheelX = 0; wheelY = 0
         cursor.hold()
         if case .dragOffer(let id, _)? = offer { carried = id; send(offer!) }
         incoming = nil; probed = false
-        state.enter(at: fraction, carrying: offer != nil).forEach(send)
+        state.enter(at: at?.f, side: at?.side, carrying: offer != nil).forEach(send)
         if offer != nil { onCarryOut?() }
         onRemote?(true)
     }
@@ -134,20 +142,10 @@ final class Switcher {
         }
     }
 
+    /// 윈도우에서 밀고 나온 자리와 같은 높이의 맥 자리.
     private func returnPoint() -> CGPoint? {
         let all = screens()
-        // 밀지 않았으면 끝의 비율대로, 밀어 놓았으면 같은 높이로 넘어가고 돌아온다
-        if shift != 0 { return EdgeGeometry.back(state.fraction, screens: all, edge: edge, shift: shift, guest: guest) }
-        let r = from.flatMap { f in all.first { $0 == f } } ?? {
-            switch edge {
-            case .right: return all.max { $0.maxX < $1.maxX }
-            case .left: return all.min { $0.minX < $1.minX }
-            case .top: return all.min { $0.minY < $1.minY }
-            case .bottom: return all.max { $0.maxY < $1.maxY }
-            case .off: return nil
-            }
-        }()
-        return r.map { EdgeGeometry.point(on: $0, edge: edge, fraction: state.fraction) }
+        return frame(all).flatMap { Layout.back(state.pushSide, state.fraction, screens: all, guest: $0) }
     }
 
     // MARK: 입력 종류별
@@ -193,15 +191,16 @@ final class Switcher {
             else if !probed, filesOK, carried == nil, state.holding { probed = true; send(.dragProbe) }
             return false
         }
-        guard edge != .off, connected, !dragging || filesOK && e.type == .leftMouseDragged else { push = 0; return true }
+        guard place.edge != .off, connected, !dragging || filesOK && e.type == .leftMouseDragged else { push = 0; return true }
         let all = screens()
-        guard let f = EdgeGeometry.crossing(at: e.location, delta: CGVector(dx: dx, dy: dy), screens: all, edge: edge) else { push = 0; return true }
-        push += abs(edge == .left || edge == .right ? dx : dy)
+        guard let g = frame(all), let c = Layout.cross(at: e.location, delta: CGVector(dx: dx, dy: dy), screens: all, guest: g) else { push = 0; return true }
+        if c.side != pushSide { push = 0; pushSide = c.side }
+        push += abs(c.side == .left || c.side == .right ? dx : dy)
         if push >= SwitchState.pushNeeded {
             let offer = dragging ? dragged() : nil
             // 창이나 글자를 끌 때는 넘어가지 않는다. 파일을 알아보는 사이에 손을 뗐어도 넘어가지 않는다(윈도우에 버튼이 눌린 채 남지 않게)
             guard !dragging || offer != nil && buttonsDown() else { push = 0; return true }
-            enter(shift == 0 ? f : EdgeGeometry.level(e.location, screens: all, edge: edge, shift: shift, guest: guest), on: all.first { $0.contains(e.location) }, carrying: offer)
+            enter(c, carrying: offer)
         }
         return !state.remote
     }

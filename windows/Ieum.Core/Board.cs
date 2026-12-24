@@ -19,12 +19,18 @@ public sealed record Board(Board.Box[] Boxes, double W, double H)
 {
     public sealed record Box(double X, double Y, double W, double H, string Name, string Size, bool On, bool Linked);
 
-    /// <summary>host는 마우스·키보드가 붙은 쪽, guest는 넘어가는 쪽. 끊겼으면 away 쪽을 점선으로 그린다. 정보가 없으면 이름만 있는 한 대로 그린다. shift는 guest를 가운데에서 옆으로 민 거리(host 좌표).</summary>
-    public static Board Make(Displays? host, Displays? guest, string hostName, string guestName, bool linked, bool hostAway, double shift = 0)
+    /// <summary>host는 마우스·키보드가 붙은 쪽, guest는 넘어가는 쪽. 끊겼으면 away 쪽을 점선으로 그린다. 정보가 없으면 이름만 있는 한 대로 그린다. shift는 guest를 가운데에서 옆으로 민 거리(host 좌표). frame이 있으면 그 대신 guest 전체를 그 자리와 크기(host 좌표)로 놓는다.</summary>
+    public static Board Make(Displays? host, Displays? guest, string hostName, string guestName, bool linked, bool hostAway, double shift = 0, (double X, double Y, double W, double H)? frame = null)
     {
         var a = Place(host, hostName); var b = Place(guest, guestName);
         double gap = Math.Max(a.W, b.W) * .07, ax = 0, ay = 0, bx = 0, by = 0;
-        switch (host?.Edge ?? 0)
+        if (frame is { } f && host is not null)
+        {
+            double fx = (f.X - a.X0) * a.K, fy = (f.Y - a.Y0) * a.K, sx = f.W * a.K / b.W, sy = f.H * a.K / b.H;
+            b = (b.R.Select(v => (v.X * sx, v.Y * sy, v.W * sx, v.H * sy)).ToArray(), f.W * a.K, f.H * a.K, b.X0, b.Y0, b.K);
+            ax = Math.Max(0, -fx); ay = Math.Max(0, -fy); bx = fx + ax; by = fy + ay;
+        }
+        else switch (host?.Edge ?? 0)
         {
             case 1: ax = b.W + gap; (ay, by) = Along(a.H, b.H, shift); break;
             case 3: ay = b.H + gap; (ax, bx) = Along(a.W, b.W, shift); break;
@@ -49,13 +55,13 @@ public sealed record Board(Board.Box[] Boxes, double W, double H)
         }
     }
 
-    static ((double X, double Y, double W, double H)[] R, double W, double H) Place(Displays? d, string name)
+    static ((double X, double Y, double W, double H)[] R, double W, double H, double X0, double Y0, double K) Place(Displays? d, string name)
     {
         var k = 100.0 / Math.Max(d?.Scale ?? 100, (ushort)1);
         var l = d?.List ?? [new Monitor(0, 0, 1920, 1080, name)];
         double x0 = l.Min(m => m.X), y0 = l.Min(m => m.Y);
         var r = l.Select(m => ((m.X - x0) * k, (m.Y - y0) * k, m.W * k, m.H * k)).ToArray();
-        return (r, r.Max(v => v.Item1 + v.Item3), r.Max(v => v.Item2 + v.Item4));
+        return (r, r.Max(v => v.Item1 + v.Item3), r.Max(v => v.Item2 + v.Item4), x0, y0, k);
     }
 
     /// <summary>맞닿은 변을 따라 두 상자의 시작 자리. 맞닿은 부분이 짧은 쪽의 1/4은 남게 한다.</summary>

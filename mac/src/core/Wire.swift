@@ -40,6 +40,10 @@ enum Msg: Equatable {
     case fileDone(id: UInt32, item: UInt16, ok: Bool)
     /// 지금까지 저장한 바이트.
     case fileAck(id: UInt32, UInt64)
+    /// 윈도우 화면 전체를 놓은 자리와 크기(맥 좌표). canPlace를 보낸 상대에게만 보낸다.
+    case place(x: Int32, y: Int32, w: Int32, h: Int32)
+    /// place를 알아듣는 앱임.
+    case canPlace
     /// 더 새로운 앱이 보낸, 몰라도 되는 소식. 연결을 끊지 않고 넘긴다.
     case later(UInt8)
 
@@ -91,6 +95,8 @@ enum Msg: Equatable {
         case .fileData(let id, let d): return Data([0x49]) + le(id) + d
         case .fileDone(let id, let i, let ok): return Data([0x4A]) + le(id) + le(i) + Data([ok ? 0 : 1])
         case .fileAck(let id, let n): return Data([0x4B]) + le(id) + le(n)
+        case .place(let x, let y, let w, let h): return Data([0x4C]) + le(x) + le(y) + le(w) + le(h)
+        case .canPlace: return Data([0x4D, 1])
         case .later(let t): return Data([t])
         }
     }
@@ -138,7 +144,9 @@ enum Msg: Equatable {
             return .fileData(id: b.le(0), Data(b[4...]))
         case 0x4A: try need(7); return .fileDone(id: b.le(0), item: b.le(4), ok: b[6] == 0)
         case 0x4B: try need(12); return .fileAck(id: b.le(0), b.le(4))
-        case 0x4C...0x6F: return .later(type)
+        case 0x4C: try need(16); return .place(x: b.le(0), y: b.le(4), w: b.le(8), h: b.le(12))
+        case 0x4D: if b.isEmpty { throw WireError.truncated }; return .canPlace
+        case 0x4E...0x6F: return .later(type)
         default: throw WireError.unknownType(type)
         }
     }

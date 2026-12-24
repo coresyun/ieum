@@ -52,6 +52,8 @@ static class UiCommand
         Shot("17_짝_없음", NewGuide(true, false), (gg, tt) => gg.MenuClicked(tt), 1.2, Board.Make(null, Win, "맥", "윈도우", false, true));
         Shot("14_맥_모름", NewGuide(false), (gg, tt) => gg.IconClicked(tt), 1.2, Board.Make(null, Win, "맥", "윈도우", false, true));
         Shot("15_위쪽_배치", NewGuide(false), (gg, tt) => { gg.Link(new Connected("mac"), tt); gg.IconClicked(tt); }, 1.2, Sample(3, 0, true));
+        Shot("18_맥이_놓은_자리", NewGuide(false), (gg, tt) => { gg.Link(new Connected("mac"), tt); gg.IconClicked(tt); }, 1.2,
+            Board.Make(new(2, Displays.None, 100, [new(0, 0, 2752, 1152, "MONITOR-01"), new(561, 1152, 1680, 1092, "맥 내장 화면")]), Win, "맥", "윈도우", true, true, 0, (2752, 0, 648, 1152)));
         Shot("16_모니터_많음", NewGuide(false), (gg, tt) => { gg.Link(new Connected("mac"), tt); gg.IconClicked(tt); }, 1.2,
             Board.Make(new(2, Displays.None, 100, [new(0, 0, 1512, 982, "맥 내장 화면"), new(1512, -200, 2560, 1440, "DELL U2720QM Ultra Long Name"), new(-1080, -400, 1080, 1920, "LG 電子")]),
                 new(0, 1, 150, [new(0, 0, 3840, 2160, "윈도우 1"), new(3840, 0, 2160, 3840, "윈도우 2")]), "맥", "윈도우", true, true));
