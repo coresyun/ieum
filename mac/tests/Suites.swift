@@ -4,7 +4,7 @@ func runAll() {
     let args = CommandLine.arguments
     let only = args.firstIndex(of: "--only").map { args[$0 + 1] }
     func suite(_ name: String, _ body: () -> Void) { if only == nil || only == name { body() } }
-    suite("core") { logTests(); wireTests(); cryptoTests() }
+    suite("core") { logTests(); wireTests(); cryptoTests(); healthTests() }
     suite("monitors") { monitorTests() }
     suite("pair") { linkPairTests() }
     suite("replace") { linkReplaceTests() }

@@ -46,6 +46,8 @@ final class Capture: NSObject {
     private var screens: [CGRect] = []             // tick마다 새로 읽는다(마우스가 움직일 때마다 묻지 않게)
     private var pointer: CGRect?                   // 마우스가 있는 모니터
     private var activity: NSObjectProtocol?
+    private let health = Health()
+    private var since = 0.0                        // 윈도우로 넘어간 때
 
     init(link: Link) {
         switcher = Switcher(send: { link.send($0) }, cursor: MacCursor())
@@ -59,8 +61,15 @@ final class Capture: NSObject {
             Log.write("못 넘어감", b == .secureInput ? "맥이 비밀번호 입력 중" : "연결 안 됨")
             DispatchQueue.main.async { self?.onBlocked?(b) }
         }
+        link.health = health
         switcher.onRemote = { [weak self] on in
             Log.write(on ? "윈도우로 넘어감" : "맥으로 돌아옴")
+            if let me = self {
+                // 넘어가 있던 동안 어디서 늦어졌는지 한 줄로 남긴다(횟수와 시간만)
+                let s = me.health.take(), t = CACurrentMediaTime()
+                if on { me.since = t } else { Log.write("점검", Health.line(s, seconds: t - me.since)) }
+                link.setBusy(on)
+            }
             DispatchQueue.main.async { self?.onRemote?(on) }
         }
         startThread()
@@ -143,11 +152,16 @@ final class Capture: NSObject {
         let callback: CGEventTapCallBack = { _, type, event, me in
             let c = Unmanaged<Capture>.fromOpaque(me!).takeUnretainedValue()
             if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                if type == .tapDisabledByTimeout, c.switcher.remote { c.health.timeout() }
                 if let t = c.tap { CGEvent.tapEnable(tap: t, enable: true) }
                 return Unmanaged.passUnretained(event)
             }
             if Synthetic.isOurs(event) { return Unmanaged.passUnretained(event) }
-            return c.switcher.handle(type, event) ? Unmanaged.passUnretained(event) : nil
+            guard c.switcher.remote else { return c.switcher.handle(type, event) ? Unmanaged.passUnretained(event) : nil }
+            let began = CACurrentMediaTime(), pass = c.switcher.handle(type, event), now = CACurrentMediaTime()
+            let move = type == .mouseMoved || type == .leftMouseDragged || type == .rightMouseDragged || type == .otherMouseDragged
+            c.health.event(took: (now - began) * 1000, move: move, at: now)
+            return pass ? Unmanaged.passUnretained(event) : nil
         }
         guard let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                                         eventsOfInterest: mask, callback: callback, userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return }

@@ -34,6 +34,11 @@ final class Link {
     var onPairCode: ((String, @escaping (Bool) -> Void) -> Void)?
     /// 숫자 확인이 끝남(성공·거절·끊김 모두). 떠 있는 확인 창을 닫을 때 쓴다.
     var onPairEnded: (() -> Void)?
+    /// 넘어가 있는 동안의 점검 숫자를 여기에 센다.
+    var health: Health?
+    /// 넘어가 있는 동안에는 윈도우가 답하는 시간을 더 자주 잰다.
+    func setBusy(_ on: Bool) { q.async { self.busy = on } }
+    private var busy = false
     /// 시험용: 선 위로 오간 바이트 그대로.
     var onRawBytes: ((Data) -> Void)?
 
@@ -82,7 +87,7 @@ final class Link {
         q.async {
             guard let c = self.active else { return }
             if case .mouseMove = m {
-                if c.inFlight >= 16 { c.pendingMove = m; return }     // 네트워크가 밀리면 최신 위치만
+                if c.inFlight >= 16 { c.pendingMove = m; self.health?.skipped(); return }     // 네트워크가 밀리면 최신 위치만
                 c.pendingMove = nil
             }
             self.flushMove(c)
@@ -175,6 +180,7 @@ final class Link {
         var phase = Phase.hello, closed = false, pairing = false
         let started = now()
         var lastRecv = now(), lastPing = 0.0, phaseSince = now()
+        var pingAt = 0.0                    // 답을 기다리는 물음을 보낸 때
         var transcript = Data(), cipher: FrameCipher?
         let eph = P256.KeyAgreement.PrivateKey(), nonceM = randomBytes(32)
         var deviceId = Data(), staticW = Data(), commit = Data(), ephW = Data(), nonceW = Data()
@@ -308,7 +314,7 @@ final class Link {
             if c.pairing { askCode(c) } else { ready(c, name: peers.peer?.name ?? "") }
         case (.auth, _): close(c, "순서가 틀린 메시지")
         case (_, .ping(let s)): sendSealed(c, .pong(s))
-        case (_, .pong): break
+        case (_, .pong): if c.pingAt > 0 { health?.ping(rtt: (now() - c.pingAt) * 1000); c.pingAt = 0 }
         case (.confirm, .pairOk(let name)): c.peerName = name; finishPairing(c)
         case (.ready, .auth), (.ready, .pairOk), (.confirm, _): close(c, "순서가 틀린 메시지")
         case (_, let m) where m.isFile: onFile?(m)
@@ -393,7 +399,7 @@ final class Link {
             case .confirm, .ready:
                 if t - c.lastRecv > 3 { close(c, "3초 동안 응답 없음") }
                 else if c.phase == .confirm, t - c.phaseSince > 60 { close(c, "숫자 확인 시간이 지남", bye: .refused) }
-                else if t - c.lastPing >= 1 { c.lastPing = t; sendSealed(c, .ping(0)) }
+                else if t - c.lastPing >= (busy ? 0.2 : 1) { c.lastPing = t; if c.pingAt == 0 { c.pingAt = t }; sendSealed(c, .ping(0)) }
             }
         }
     }
