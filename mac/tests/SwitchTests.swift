@@ -4,7 +4,8 @@ import Foundation
 private final class FakeCursor: CursorControl {
     var held = false, releasedAt: CGPoint?
     func hold() { held = true; releasedAt = nil }
-    func keep(_ p: CGPoint) {}
+    var taken = false
+    func keep(_ p: CGPoint) -> Bool { taken }
     func release(at p: CGPoint?) { held = false; releasedAt = p }
 }
 
@@ -104,6 +105,40 @@ private func carryTests() {
     check(!tc.s.remote && ltc() == ["out", "end"], "coming straight back tidies too \(ltc())")
     let (td, _) = rig(false); td.s.letGo = { false }; _ = td.move(30, 0, at: edge, type: .leftMouseDragged); check(!td.s.remote, "dragging a window still does not cross")
 
+    // 높이 맞추기: 두 곳에서 짚은 자리로 윈도우 상자의 위치와 크기를 계산한다
+    let ws = CGRect(x: 0, y: 0, width: 2752, height: 1152), wg = CGSize(width: 1080, height: 1920)
+    let sp = Layout.fit(.right, screen: ws, marks: [(288, (288.0 - 160) / 2092.8), (864, (864.0 - 160) / 2092.8)], guest: wg)
+    check(sp.map { $0.x == 2752 && abs($0.y - 160) < 0.01 && abs($0.zoom - 1.09) < 0.0001 } ?? false, "two marks give back the place they came from \(String(describing: sp))")
+    let spl = Layout.fit(.left, screen: ws, marks: [(288, 0.25), (864, 0.75)], guest: wg)
+    check(spl.map { abs($0.zoom - 0.6) < 0.0001 && abs($0.x + 648) < 0.01 && abs($0.y) < 0.01 } ?? false, "on the left the box sits against the left edge \(String(describing: spl))")
+    let spb = Layout.fit(.bottom, screen: ws, marks: [(688, 0.25), (2064, 0.75)], guest: CGSize(width: 1920, height: 1080))
+    check(spb.map { abs($0.zoom - 2752.0 / 1920) < 0.0001 && abs($0.x) < 0.01 && $0.y == 1152 } ?? false, "below, it is fitted along the width \(String(describing: spb))")
+    check(Layout.fit(.right, screen: ws, marks: [(288, 0.5), (864, 0.52)], guest: wg) == nil && Layout.fit(.right, screen: ws, marks: [(288, 0.7), (864, 0.2)], guest: wg) == nil
+          && Layout.fit(.right, screen: ws, marks: [(288, 0.1), (864, 0.9)], guest: CGSize(width: 100, height: 100)) == nil, "marks too close, upside down or far too large are refused")
+    // 맞추는 동안: 클릭은 윈도우에 가지 않고 자리만 알려 주며, 끝으로 밀어도 돌아오지 않는다
+    let (mk, _) = rig(false); mk.buttons = false
+    var marks: [Double?] = []
+    mk.s.mark(.right, at: 0.25) { marks.append($0) }
+    check(mk.s.remote, "marking goes over to windows")
+    mk.sent = []
+    check(!mk.click(.leftMouseDown) && !mk.click(.leftMouseUp) && !mk.sent.contains(where: { if case .button = $0 { true } else { false } }), "the click is not sent \(mk.sent)")
+    check(marks.count == 1 && abs((marks[0] ?? -1) - 0.25) < 0.01, "it reports where the pointer is \(marks)")
+    for _ in 0..<20 { _ = mk.move(-200, 0) }
+    check(mk.s.remote, "pushing back out does nothing while marking")
+    _ = mk.move(0, 300); _ = mk.click(.leftMouseDown)
+    check(marks.count == 2 && (marks[1] ?? 0) > 0.3, "the second mark is lower \(marks)")
+    mk.s.endMark(at: nil)
+    check(!mk.s.remote && marks.count == 2, "ending does not report again")
+    mk.s.mark(.right, at: 0.5) { marks.append($0) }; mk.s.setConnected(false)
+    check(marks.count == 3 && marks[2] == nil, "losing the link gives up \(marks)")
+
+    // 맥이 포인터를 가져가면(미션 컨트롤) 맥으로 돌아온다
+    let (tk, _) = rig(false); tk.buttons = false
+    _ = tk.move(30, 0, at: edge); check(tk.s.remote, "over on windows")
+    _ = tk.move(5, 0); check(tk.s.remote, "stays while the pointer is held")
+    tk.cursor.taken = true; tk.sent = []
+    check(tk.move(5, 0) && !tk.s.remote && tk.sent.last == .leave, "comes back when the mac takes the pointer \(tk.sent)")
+
     // 윈도우 → 맥
     func over(_ files: Bool = true) -> (Rig, () -> [String]) {
         let (r, l) = rig(); r.buttons = false; _ = r.hotkey(); _ = r.move(-340, 0); _ = r.click(.leftMouseDown); r.sent = []; return (r, l)
@@ -158,6 +193,34 @@ private func edgeTests() {
     let stack = [CGRect(x: 0, y: 0, width: 1000, height: 500), CGRect(x: 0, y: 500, width: 1000, height: 500)]
     check(same(frame(.right, stack), 1000, 0, 562.5, 1000), "two screens ending at the same line share windows")
     check(frame(.right, []).size == win, "no screen")
+
+    // 윈도우와 맞닿지 않은 모니터에서 넘어가기: 위에 얹힌 좁은 모니터의 오른쪽 끝에서도 오른쪽 윈도우로 간다
+    let wide = CGRect(x: 0, y: 0, width: 2752, height: 1152), top = CGRect(x: 561, y: -1092, width: 1680, height: 1092), both = [wide, top]
+    let gw = CGRect(x: 2752, y: 0, width: 900, height: 1600)
+    func far(_ x: Double, _ y: Double, _ dx: Double, _ dy: Double, _ s: [CGRect] = both, _ g: CGRect = gw) -> (side: Edge, f: Double)? {
+        Layout.crossFar(at: CGPoint(x: x, y: y), delta: CGVector(dx: dx, dy: dy), screens: s, guest: g)
+    }
+    func fh(_ v: (side: Edge, f: Double)?, _ e: Edge, _ f: Double) -> Bool { v.map { $0.side == e && abs($0.f - f) < 0.002 } ?? false }
+    check(Layout.cross(at: CGPoint(x: 2240.5, y: -546), delta: CGVector(dx: 5, dy: 0), screens: both, guest: gw) == nil, "the upper screen does not touch windows")
+    check(fh(far(2240.5, -546, 5, 0), .right, 8.0 / 1600) && fh(far(2240.5, -20, 5, 0), .right, 8.0 / 1600), "but its right edge still crosses, into the nearest end of windows")
+    let under = [wide, CGRect(x: 561, y: 1152, width: 1680, height: 1092)]
+    check(fh(far(2240.5, 1500, 5, 0, under), .right, 1500.0 / 1600) && fh(far(2240.5, 2000, 5, 0, under), .right, 1592.0 / 1600), "a screen beside windows goes in at the same height, a underer one at the bottom")
+    check(far(2240.5, -546, -5, 0) == nil && far(2000, -546, 5, 0) == nil && far(2240.5, -1090, 5, 0) == nil, "only pushing outward at the edge, not at corners")
+    check(far(561.5, -546, -5, 0) == nil && far(1400, -1091.5, 0, -5) == nil, "not toward sides where windows is not")
+    check(far(2751.5, 500, 5, 0) == nil, "the touching screen uses the usual rule")
+    check(far(2240.5, -546, 5, 0, both + [CGRect(x: 2300, y: -800, width: 400, height: 600)]) == nil, "a screen in the way stops it")
+    check(Layout.back(.right, 8.0 / 1600, screens: both, guest: gw).map { $0.x == 2749 && abs($0.y - 8) < 1 } ?? false, "coming back lands on the screen that touches windows")
+    // 돌아올 때: 윈도우에서 나온 높이에 있는 모니터로 온다(맞닿은 모니터가 그 높이에 없으면 떨어진 모니터로)
+    let tall = CGRect(x: 2752, y: 250, width: 1210, height: 2150)
+    let pw = Layout.back(.right, (700.0 - 250) / 2150, screens: under, guest: tall), pm = Layout.back(.right, (1800.0 - 250) / 2150, screens: under, guest: tall)
+    check(pw.map { $0.x == 2749 && abs($0.y - 700) < 1 } ?? false, "at the wide screen's height it comes back to the wide screen \(String(describing: pw))")
+    check(pm.map { $0.x == 2238 && abs($0.y - 1800) < 1 } ?? false, "below it, it comes back to the lower screen at the same height \(String(describing: pm))")
+    let pl = Layout.back(.right, (2350.0 - 250) / 2150, screens: under, guest: tall)
+    check(pl.map { $0.x == 2749 && $0.y > 1140 } ?? false, "below every screen it comes back to the nearest end of the touching one \(String(describing: pl))")
+    check(Layout.back(.right, (1800.0 - 250) / 2150, screens: under + [CGRect(x: 2300, y: 1500, width: 400, height: 600)], guest: tall).map { $0.x == 2697 } ?? false, "a screen in the way is the one it comes back to")
+    for y in [1300.0, 1800, 2200] { let q = CGPoint(x: 2240.5, y: y)
+        let c = Layout.crossFar(at: q, delta: CGVector(dx: 5, dy: 0), screens: under, guest: tall), b = c.flatMap { Layout.back($0.side, $0.f, screens: under, guest: tall) }
+        check(b.map { abs($0.y - y) < 1 && $0.x == 2238 } ?? false, "from the lower screen and back is the same height \(y) \(String(describing: b))") }
 
     // 넘어가기: 맞닿은 곳에서만, 그 자리의 높이대로
     func c(_ x: Double, _ y: Double, _ dx: Double, _ dy: Double, _ s: [CGRect], _ g: CGRect) -> (side: Edge, f: Double)? {

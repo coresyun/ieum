@@ -11,8 +11,9 @@ public interface IInputSink
 }
 
 /// <summary>맥이 보낸 입력을 재현하고, 눌린 것을 기억했다가 나갈 때 모두 뗀다.
-/// carry는 맥이 파일을 끌고 들어올 때 불린다. 받을 준비가 됐으면 true를 돌려주고, 그러면 왼쪽 버튼을 눌러 윈도우에서 끌기를 잇는다.</summary>
-public sealed class InputRouter(IInputSink sink, Func<DragOffer, ushort, ushort, bool>? carry = null)
+/// carry는 맥이 파일을 끌고 들어올 때 불린다. 받을 준비가 됐으면 true를 돌려주고, 그러면 왼쪽 버튼을 눌러 윈도우에서 끌기를 잇는다.
+/// veil은 맥으로 돌아갈 때 true(포인터를 숨김), 넘어올 때 false로 불린다. 버튼을 누른 채(끌던 중) 돌아가면 부르지 않는다.</summary>
+public sealed class InputRouter(IInputSink sink, Func<DragOffer, ushort, ushort, bool>? carry = null, Action<bool>? veil = null)
 {
     const ushort Hangul = 0x90;
     readonly object gate = new();
@@ -33,7 +34,7 @@ public sealed class InputRouter(IInputSink sink, Func<DragOffer, ushort, ushort,
             if (m is DragOffer o) { if (!active) offer = o; return; }
             if (m is Enter e)
             {
-                active = true; sink.MoveAbs(e.X, e.Y);
+                active = true; veil?.Invoke(false); sink.MoveAbs(e.X, e.Y);
                 if (offer is { } f && carry?.Invoke(f, e.X, e.Y) == true && !buttons.Contains(1)) { buttons.Add(1); sink.Button(1, true); }
                 offer = null;
                 return;
@@ -41,7 +42,7 @@ public sealed class InputRouter(IInputSink sink, Func<DragOffer, ushort, ushort,
             if (!active) return;
             switch (m)
             {
-                case Leave: Release(); active = false; break;
+                case Leave: { var held = buttons.Count > 0; Release(); active = false; if (!held) veil?.Invoke(true); break; }
                 case Core.ReleaseAll: Release(); break;
                 case MouseMove v: sink.MoveAbs(v.X, v.Y); break;
                 case Wheel w: sink.Wheel(w.Dy, w.Dx); break;

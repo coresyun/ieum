@@ -34,6 +34,9 @@ struct SwitchState {
         return pushSide == .top || pushSide == .bottom ? p.x : p.y
     }
 
+    /// e쪽 변을 따라 몇 % 자리인지(지금 미는 쪽과 상관없이).
+    func along(_ e: Edge) -> Double { let p = pos ?? (0.5, 0.5); return e == .top || e == .bottom ? p.x : p.y }
+
     private var coordinates: (x: UInt16, y: UInt16) {
         let p = pos ?? (0.5, 0.5)
         return (UInt16((p.x * 65535).rounded()), UInt16((p.y * 65535).rounded()))

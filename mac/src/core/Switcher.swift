@@ -4,8 +4,8 @@ import Foundation
 /// 맥 포인터를 붙잡고 놓는 일. 실제 구현은 app 쪽에 있다.
 protocol CursorControl: AnyObject {
     func hold()
-    /// 붙잡은 동안 마우스가 움직일 때마다 부른다.
-    func keep(_ p: CGPoint)
+    /// 붙잡은 동안 마우스가 움직일 때마다 부른다. 맥이 포인터를 가져가 더는 붙잡아 둘 수 없으면(미션 컨트롤 등) true.
+    func keep(_ p: CGPoint) -> Bool
     /// 놓는다. p가 있으면 그 자리로 옮긴다.
     func release(at p: CGPoint?)
 }
@@ -44,6 +44,7 @@ final class Switcher {
     private var known: (screens: [CGRect], guest: CGSize, frame: CGRect)?      // 마지막으로 계산한 윈도우 자리
     private var pushSide = Edge.right
     private var hotkeyHeld = false
+    private var marking: (side: Edge, report: (Double?) -> Void)?      // 높이 맞추기 중
     private var carried: UInt32?                    // 맥에서 끌고 간 파일
     private var tidy = false                        // 끌기를 내려놓고 넘어옴: 손을 떼거나 돌아갈 때 맥 쪽을 정리한다
     private var incoming: (id: UInt32, items: [DragItem])?      // 윈도우에서 끌고 있는 파일
@@ -73,6 +74,23 @@ final class Switcher {
     /// 윈도우 배율(%).
     func setScale(_ percent: UInt16) { state.scale = Double(min(max(percent, 50), 500)) / 100 }
     private var guest: CGSize { CGSize(width: Double(state.screen?.w ?? 1) / state.scale, height: Double(state.screen?.h ?? 1) / state.scale) }
+
+    /// 높이 맞추기: 윈도우의 side쪽 변 f 자리로 넘어가 있는다. 왼쪽 버튼을 누르면 윈도우에 보내지 않고 그때의 자리(변을 따라 0~1)를 알려 준다.
+    /// 그동안은 끝으로 밀어도 돌아오지 않고 키도 보내지 않는다. Esc나 연결이 끊기는 등으로 그만두면 nil을 알려 준다.
+    func mark(_ side: Edge, at f: Double, _ report: @escaping (Double?) -> Void) {
+        if let m = marking { marking = nil; m.report(nil) }
+        if state.remote { leave(at: nil) }
+        enter((side: side, f: f))
+        if state.remote { marking = (side, report) } else { report(nil) }
+    }
+    func endMark(at p: CGPoint?) { marking = nil; leave(at: p) }
+
+    /// 지금 모니터들, 윈도우 상자, 윈도우 크기(맥 좌표). 윈도우가 이어져 있지 않으면 nil.
+    func layout() -> (screens: [CGRect], frame: CGRect, guest: CGSize)? {
+        let all = screens()
+        guard connected, let g = frame(all) else { return nil }
+        return (all, g, guest)
+    }
 
     func toggle() { if state.remote { leave(at: nil) } else { enter(nil) } }
 
@@ -115,6 +133,7 @@ final class Switcher {
 
     private func leave(at p: CGPoint?) {
         guard state.remote else { return }
+        if let m = marking { marking = nil; m.report(nil) }
         // 놓기 전에 돌아오면 끌고 간 파일은 없던 일이 된다
         if state.dragging, let id = carried { send(.dragCancel(id)) }
         if carried != nil || tidy { onCarryEnd?() }
@@ -162,6 +181,7 @@ final class Switcher {
             return false
         }
         guard state.remote else { return true }
+        if marking != nil { if down, kc == 53 { leave(at: nil) }; return false }      // 높이 맞추기 중: Esc는 그만두기, 다른 키는 보내지 않는다
         if secureInput() { leave(at: nil); onBlocked?(.secureInput); return true }
         guard let u = KeyMap.usage(forKeyCode: kc) else { return !down }
         return forward(state.key(usage: u, down: down))
@@ -183,9 +203,14 @@ final class Switcher {
     private func move(_ e: CGEvent, dragging: Bool) -> Bool {
         let dx = Double(e.getIntegerValueField(.mouseEventDeltaX)), dy = Double(e.getIntegerValueField(.mouseEventDeltaY))
         if state.remote {
-            cursor.keep(e.location)
+            if cursor.keep(e.location), marking == nil {
+                // 맥이 화면을 차지했다(미션 컨트롤 등). 윈도우를 쓰는 채로 두면 맥 포인터가 같이 움직이므로 맥으로 돌아온다
+                Log.write("포인터", "맥이 포인터를 가져가 맥으로 돌아옴")
+                leave(at: nil); return true
+            }
             let r = state.move(dx: dx, dy: dy)
             r.msgs.forEach(send)
+            if marking != nil { return false }
             if r.returnToMac { comeBack(); return false }
             if state.push == 0 {
                 probed = false
@@ -197,7 +222,10 @@ final class Switcher {
         }
         guard place.edge != .off, connected, !dragging || filesOK && e.type == .leftMouseDragged else { push = 0; return true }
         let all = screens()
-        guard let g = frame(all), let c = Layout.cross(at: e.location, delta: CGVector(dx: dx, dy: dy), screens: all, guest: g) else { push = 0; return true }
+        let d = CGVector(dx: dx, dy: dy)
+        guard let g = frame(all) else { push = 0; return true }
+        // 맞닿은 곳이 먼저고, 없으면 윈도우 쪽으로 트인 다른 모니터의 끝
+        guard let c = Layout.cross(at: e.location, delta: d, screens: all, guest: g) ?? Layout.crossFar(at: e.location, delta: d, screens: all, guest: g) else { push = 0; return true }
         if c.side != pushSide { push = 0; pushSide = c.side }
         push += abs(c.side == .left || c.side == .right ? dx : dy)
         if push >= SwitchState.pushNeeded {
@@ -215,6 +243,7 @@ final class Switcher {
         let n = e.getIntegerValueField(.mouseEventButtonNumber)      // 0 왼쪽 1 오른쪽 2 가운데 3 뒤로 4 앞으로
         guard state.remote else { if down, n == 0 { onPress?() }; return true }
         guard (0...4).contains(n) else { return !down }
+        if let m = marking { if down, n == 0 { m.report(state.along(m.side)) }; return false }
         let pass = forward(state.button(UInt8(n + 1), down: down))
         if tidy, !down, n == 0 { tidy = false; onCarryEnd?() }
         if !state.dragging { if carried != nil { onCarryEnd?() }; carried = nil; incoming = nil }

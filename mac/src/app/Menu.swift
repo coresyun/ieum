@@ -13,6 +13,7 @@ final class MenuController: NSObject {
     private var remote = false
     private var place = Place(edge: .right)
     private let arrange: ArrangeWindow
+    private var calibrate: Calibrate!
     private let icon = StatusIcon()
     private var asking = false
     private var noticeTimer: Timer?
@@ -31,6 +32,8 @@ final class MenuController: NSObject {
         apply(Place(edge: Edge(rawValue: saved.string(forKey: "edge") ?? "") ?? .right, spot: spot))
         monitors.view.onPlace = { [weak self] in self?.choose($0) }
         monitors.big.onPlace = { [weak self] in self?.choose($0) }
+        calibrate = Calibrate(capture: capture, apply: { [weak self] in self?.choose($0) }, say: { [weak self] in self?.setNotice($0) })
+        arrange.onFit = { [weak self] in self?.calibrate.start() }
         arrange.onReset = { [weak self] in if let s = self { s.choose(Place(edge: s.place.edge == .off ? .right : s.place.edge)) } }
         setState(.searching)
     }

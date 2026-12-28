@@ -98,6 +98,7 @@ static class Win32
     [DllImport("user32")] public static extern bool SetLayeredWindowAttributes(nint h, uint key, byte alpha, uint flags);
     [DllImport("user32")] public static extern bool SetWindowPos(nint h, nint after, int x, int y, int w, int ht, uint flags);
     [DllImport("user32")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32")] public static extern nint SetCursor(nint cursor);
     [DllImport("user32", CharSet = CharSet.Unicode)] public static extern uint RegisterClipboardFormatW(string name);
     [DllImport("kernel32")] public static extern nint GlobalAlloc(uint flags, nuint bytes);
     [DllImport("kernel32")] public static extern nint GlobalLock(nint h);

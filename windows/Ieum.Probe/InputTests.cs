@@ -39,6 +39,13 @@ static partial class SelfTest
         Same("ctrl needs no mask", Run(new Enter(0, 0), new Key(0xE0, true), new ReleaseAll()), "move 0 0", "key 0xe0 down", "key 0xe0 up");
         Same("release-all keeps control", Run(new Enter(0, 0), new Button(1, true), new ReleaseAll(), new MouseMove(5, 6)),
             "move 0 0", "button 1 down", "button 1 up", "move 5 6");
+        // 맥으로 돌아가면 포인터를 숨기고, 넘어오면 다시 보인다. 끌던 중에 돌아가면 그대로 둔다
+        {
+            log.Clear();
+            var r = new InputRouter(new TextSink(_ => { }), null, on => log.Add(on ? "hide" : "show"));
+            foreach (Msg m in new Msg[] { new Enter(0, 0), new Leave(), new Leave(), new Enter(0, 0), new Button(1, true), new Leave() }) r.Handle(m);
+            Same("pointer hides on leave", [.. log], "show", "hide", "show");
+        }
         // 파일을 끌고 들어오기
         List<string> Carry(bool ready, params Msg[] ms)
         {

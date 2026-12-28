@@ -27,7 +27,8 @@ try
     var drag = new FileDrag(session.Send, sender, receiver);
     receiver.Changed += tray.ShowCopy;
     tray.CancelCopy = receiver.Cancel;
-    var router = new InputRouter(new InputSink(), drag.Begin);
+    var veil = new CursorVeil();
+    var router = new InputRouter(new InputSink(), drag.Begin, veil.Set);
     // 네트워크가 고르지 않아 몰려 닿은 마우스 이동을 펴서 넘긴다. 끌기부터 정리한 다음 입력을 재현한다(버튼을 떼기 전에)
     var pacer = new Pacer(m => { drag.Handle(m); router.Handle(m); });
     session.MsgReceived += m =>
@@ -38,7 +39,7 @@ try
     session.StateChanged += s =>
     {
         if (s is Connected) { session.Send(new CanFiles()); session.Send(new CanImage()); return; }
-        pacer.Clear(); drag.Lost(); router.ReleaseAll(); sender.Stop(); receiver.Lost();
+        veil.Set(false); pacer.Clear(); drag.Lost(); router.ReleaseAll(); sender.Stop(); receiver.Lost();
     };
     session.Start();
     tray.Run();

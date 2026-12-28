@@ -4,6 +4,8 @@ import AppKit
 final class ArrangeWindow: NSObject {
     /// ‘처음으로’를 누름.
     var onReset: (() -> Void)?
+    /// ‘높이 맞추기’를 누름.
+    var onFit: (() -> Void)?
     private let window: NSWindow
     private let board: BoardView
     private let hint = NSTextField(wrappingLabelWithString: "")
@@ -27,7 +29,9 @@ final class ArrangeWindow: NSObject {
         let done = NSButton(title: "완료", target: self, action: #selector(close)), reset = NSButton(title: "처음으로", target: self, action: #selector(resetPlace))
         done.keyEquivalent = "\r"
         done.frame = NSRect(x: 584, y: 16, width: 80, height: 32); reset.frame = NSRect(x: 478, y: 16, width: 98, height: 32)
-        v.addSubview(done); v.addSubview(reset)
+        let fit = NSButton(title: "높이 맞추기", target: self, action: #selector(fitPlace))
+        fit.frame = NSRect(x: 478, y: 54, width: 186, height: 32)        // 두 번 클릭으로 높이와 크기를 맞춘다
+        v.addSubview(done); v.addSubview(reset); v.addSubview(fit)
     }
 
     func setHint(_ s: String) { hint.stringValue = s }
@@ -41,4 +45,5 @@ final class ArrangeWindow: NSObject {
 
     @objc private func close() { window.close() }
     @objc private func resetPlace() { onReset?() }
+    @objc private func fitPlace() { window.close(); onFit?() }
 }

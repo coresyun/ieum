@@ -96,11 +96,65 @@ enum Layout {
         return nil
     }
 
-    /// cross의 반대: 윈도우의 그쪽 변 f 자리에서 돌아올 때의 맥 자리. 그 자리에 맞닿은 모니터가 없으면 그쪽에서 가장 가까운 모니터 끝.
+    /// 높이 맞추기: 맥 모니터 r의 e쪽 변에서, 맥 자리 at이 윈도우 변의 f(0~1) 자리와 같은 높이라고 두 곳에서 짚었을 때의 윈도우 자리.
+    /// 두 곳이 너무 가깝거나 뒤집혔거나 크기가 한계를 벗어나면 nil.
+    static func fit(_ e: Edge, screen r: CGRect, marks: [(at: Double, f: Double)], guest: CGSize) -> Spot? {
+        guard marks.count == 2, e != .off else { return nil }
+        let a = marks[0], b = marks[1], side = e == .left || e == .right
+        guard abs(b.f - a.f) >= 0.05, abs(b.at - a.at) >= 1 else { return nil }
+        let len = (b.at - a.at) / (b.f - a.f), z = len / max(side ? guest.height : guest.width, 1)
+        guard len > 0, zooms.contains(z) else { return nil }
+        let start = a.at - a.f * len
+        switch e {
+        case .left: return Spot(x: r.minX - guest.width * z, y: start, zoom: z)
+        case .top: return Spot(x: start, y: r.minY - guest.height * z, zoom: z)
+        case .bottom: return Spot(x: start, y: r.maxY, zoom: z)
+        default: return Spot(x: r.maxX, y: start, zoom: z)
+        }
+    }
+
+    /// 윈도우와 맞닿지 않은 모니터에서 넘어가기: 윈도우가 다른 모니터의 그쪽에 붙어 있고, p가 있는 모니터의 그쪽 끝 너머에 다른 모니터가 없으면
+    /// 떨어져 있어도 넘어간다(위아래로 쌓은 모니터 중 좁은 쪽). 들어가는 자리는 배치 그대로의 높이이고, 윈도우가 그 높이에 없으면 가장 가까운 끝이다
+    /// (윈도우보다 위에 있는 모니터에서 넘어가면 윈도우 맨 위로 들어간다). 돌아올 때는 back대로, 윈도우와 맞닿은 모니터로 온다.
+    static func crossFar(at p: CGPoint, delta: CGVector, screens: [CGRect], guest g: CGRect) -> (side: Edge, f: Double)? {
+        guard let r = screens.first(where: { $0.contains(p) }) else { return nil }
+        let on = sides(g, screens)
+        for e in abs(delta.dx) >= abs(delta.dy) ? sides : sides.reversed() where on.contains(e) {
+            let hit: Bool, gap: Double
+            switch e {
+            case .right: hit = delta.dx > 0 && p.x >= r.maxX - 1; gap = g.minX - r.maxX
+            case .left: hit = delta.dx < 0 && p.x < r.minX + 1; gap = r.minX - g.maxX
+            case .top: hit = delta.dy < 0 && p.y < r.minY + 1; gap = r.minY - g.maxY
+            default: hit = delta.dy > 0 && p.y >= r.maxY - 1; gap = g.minY - r.maxY
+            }
+            guard hit, gap > 1 else { continue }
+            let side = e == .left || e == .right
+            let at = side ? p.y : p.x, lo = side ? r.minY : r.minX, hi = side ? r.maxY : r.maxX
+            guard at >= lo + EdgeGeometry.corner, at <= hi - EdgeGeometry.corner else { continue }
+            // 그 변에서 윈도우 쪽으로 가는 길에 다른 모니터가 있으면 그 모니터로 가는 것이다
+            let way = side ? CGRect(x: e == .right ? r.maxX : g.maxX, y: at - 0.5, width: gap, height: 1) : CGRect(x: at - 0.5, y: e == .bottom ? r.maxY : g.maxY, width: 1, height: gap)
+            guard !screens.contains(where: { $0.intersects(way) }) else { continue }
+            let start = side ? g.minY : g.minX, len = side ? g.height : g.width, edge = min(EdgeGeometry.corner, len / 2)
+            return (e, (min(max(at, start + edge), start + len - edge) - start) / len)
+        }
+        return nil
+    }
+
+    /// cross·crossFar의 반대: 윈도우의 그쪽 변 f 자리에서 돌아올 때의 맥 자리. 그 높이에 맞닿은 모니터가 있으면 그 모니터,
+    /// 없으면 그 높이에서 윈도우 쪽으로 트인 다른 모니터(떨어져 있어도), 그것도 없으면 맞닿은 모니터 중 가장 가까운 끝.
     static func back(_ e: Edge, _ f: Double, screens: [CGRect], guest g: CGRect) -> CGPoint? {
         let side = e == .left || e == .right, at = side ? g.minY + f * g.height : g.minX + f * g.width
         func away(_ r: CGRect) -> Double { max((side ? r.minY : r.minX) - at, at - (side ? r.maxY : r.maxX), 0) }
-        guard let r = touching(g, screens).filter({ $0.side == e }).map(\.screen).min(by: { away($0) < away($1) }) else { return nil }
+        func gap(_ r: CGRect) -> Double { switch e { case .right: g.minX - r.maxX; case .left: r.minX - g.maxX; case .top: r.minY - g.maxY; default: g.minY - r.maxY } }
+        let near = touching(g, screens).filter { $0.side == e }.map(\.screen)
+        guard !near.isEmpty else { return nil }
+        // 그 높이에서 윈도우까지 가는 길에 다른 모니터가 없는, 떨어진 모니터
+        let far = screens.filter { r in
+            guard away(r) == 0, gap(r) > 1 else { return false }
+            let way = side ? CGRect(x: e == .right ? r.maxX : g.maxX, y: at - 0.5, width: gap(r), height: 1) : CGRect(x: at - 0.5, y: e == .bottom ? r.maxY : g.maxY, width: 1, height: gap(r))
+            return !screens.contains { $0 != r && $0.intersects(way) }
+        }.min { gap($0) < gap($1) }
+        let r = near.first { away($0) == 0 } ?? far ?? near.min { away($0) < away($1) }!
         let lo = side ? r.minY : r.minX, long = side ? r.height : r.width
         return EdgeGeometry.point(on: r, edge: e, fraction: min(max((at - lo) / long, 1 / long), 1 - 1 / long))
     }
