@@ -237,7 +237,7 @@
   // 스크롤해서 보이는 순간 한 번, 아래에서 살짝 올라오며 나타난다
   if (!calm) {
     document.documentElement.classList.add('js');
-    const blocks = 'h1, h2, .lead, .actions, .note, .seg, .stage, .map, .flow > li, .rows, .closing, .pair__col';
+    const blocks = 'h1, h2, .lead, .actions, .note, .seg, .stage, .map, .flow > li, .more__list > li, .rows, .closing, .pair__col';
     const seen = new IntersectionObserver((es) => es.forEach((e) => {
       if (e.isIntersecting) { e.target.classList.add('is-in'); seen.unobserve(e.target); }
     }), { threshold: 0, rootMargin: '0px 0px 8% 0px' });
