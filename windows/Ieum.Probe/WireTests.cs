@@ -23,6 +23,7 @@ static partial class SelfTest
         ["key"] = new Key(0x04, true), ["keyUp"] = new Key(0xE0, false),
         ["releaseAll"] = new ReleaseAll(), ["clipText"] = new ClipText("이음 🙂\r\nabc"), ["bye"] = new Bye(4),
         ["displays"] = SampleMac, ["later"] = new Later(0x55), ["shift"] = new Shift(-420), ["place"] = new Place(-648, 0, 648, 1152), ["canPlace"] = new CanPlace(),
+        ["canImage"] = new CanImage(), ["clipPart"] = new ClipPart(3, [9, 8, 7]),
         ["canFiles"] = new CanFiles(), ["dragProbe"] = new DragProbe(), ["dragCancel"] = new DragCancel(7),
         ["dragOffer"] = new DragOffer(0xDEADBEEF, [new("기획안.pdf", false), new("사진", true)]),
         ["fileGet"] = new FileGet(7, 258), ["fileTotal"] = new FileTotal(7, 3, 5_000_000_000),
@@ -42,6 +43,27 @@ static partial class SelfTest
             Check(Wire.Decode(Convert.FromHexString(hex)).GetType() == Samples[name].GetType(), "wire type " + name);
         }
         Check(n == Samples.Count, "all wire vectors seen");
+        // 사진: 조각으로 나눴다가 모으면 그대로, 윈도우 그림 꼴로 바꿨다가 돌아와도 그대로여야 한다
+        var px = new byte[700 * 500 * 4];
+        for (var i = 0; i < px.Length; i++) px[i] = (i & 3) == 3 ? (byte)255 : (byte)(i * 31 ^ (i >> 7));
+        var pic = new Picture.Image(700, 500, px);
+        // 맥이 누른 것과 바이트까지 같아야 서로 풀 수 있다(맥 검사에 같은 값이 있다)
+        const string tiny = "020000000200000063646266616563e7e0e4e2e6e1e5e3170000";
+        Check(Convert.ToHexStringLower(Picture.Pack(new Picture.Image(2, 2, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]))![0].Bytes) == tiny, "picture bytes match mac");
+        Check(new Picture.Joiner().Add(new ClipPart(3, Convert.FromHexString(tiny))) is { W: 2, H: 2 } t2 && t2.Bgra[15] == 16, "reads a picture packed by the mac");
+        var parts = Picture.Pack(pic)!;
+        var joiner = new Picture.Joiner(); Picture.Image? got = null;
+        foreach (var p in parts) got = joiner.Add((ClipPart)Wire.Decode(Wire.Encode(p))) ?? got;
+        Check(parts.Count > 1 && got is { W: 700, H: 500 } && got.Bgra.AsSpan().SequenceEqual(px), $"picture survives split and join ({parts.Count} parts)");
+        var back = Picture.FromDib(Picture.ToDib(pic));
+        Check(back is { W: 700, H: 500 } && back.Bgra.AsSpan().SequenceEqual(px), "picture survives the windows bitmap form");
+        // 24비트, 위에서부터 담긴 그림(높이가 음수), 줄 끝 채움 2바이트
+        byte[] dib24 = [40, 0, 0, 0, 2, 0, 0, 0, 0xFE, 0xFF, 0xFF, 0xFF, 1, 0, 24, 0, .. new byte[24], 1, 2, 3, 4, 5, 6, 0, 0, 7, 8, 9, 10, 11, 12, 0, 0];
+        Check(Picture.FromDib(dib24) is { W: 2, H: 2 } top && top.Bgra.AsSpan().SequenceEqual(new byte[] { 1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255 }), "reads a 24-bit top-down bitmap");
+        Check(Picture.FromDib(dib24.AsSpan(0, 50)) is null && Picture.FromDib(new byte[10]) is null, "a cut bitmap is refused");
+        Check(new Picture.Joiner().Add(new ClipPart(Picture.Last, [1, 2, 3])) is null, "a last part without a first is dropped");
+        Check(new Picture.Joiner().Add(new ClipPart(Picture.First | Picture.Last, Fill(40, 7))) is null, "garbage is not a picture");
+        Throws<WireException>("part too long", () => Wire.Decode([0x4F, 1, .. new byte[Picture.Chunk + 1]]));
         Throws<WireException>("empty", () => Wire.Decode([]));
         Throws<WireException>("unknown type", () => Wire.Decode([0x7F]));
         Throws<WireException>("truncated", () => Wire.Decode([0x13, 0x01]));

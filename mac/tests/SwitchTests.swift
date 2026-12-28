@@ -93,6 +93,17 @@ private func carryTests() {
     let (f, lf) = rig(); _ = f.move(30, 0, at: edge, type: .leftMouseDragged); f.sent = []; f.s.setConnected(false)
     check(!f.s.remote && !f.cursor.held && lf() == ["out", "end"], "cut off while carrying returns \(lf())")
 
+    // 윈도우에서 끌고 온 파일을 놓지 않고 윈도우로 되돌아가기: 끌기는 내려놓고 포인터만 넘어간다
+    let (tb, ltb) = rig(false); tb.s.letGo = { true }
+    _ = tb.move(30, 0, at: edge, type: .leftMouseDragged)
+    check(tb.s.remote && ltb() == ["out"] && !tb.sent.contains(where: { if case .dragOffer = $0 { true } else { false } }) && !tb.sent.contains(.button(1, down: true)),
+          "goes back without the file and without a pressed button \(tb.sent) \(ltb())")
+    tb.buttons = false; tb.sent = []
+    check(tb.click(.leftMouseUp) && tb.sent.isEmpty && ltb() == ["out", "end"], "letting go there is not sent and tidies the mac \(tb.sent) \(ltb())")
+    let (tc, ltc) = rig(false); tc.s.letGo = { true }; _ = tc.move(30, 0, at: edge, type: .leftMouseDragged); _ = tc.move(-400, 0, type: .leftMouseDragged)
+    check(!tc.s.remote && ltc() == ["out", "end"], "coming straight back tidies too \(ltc())")
+    let (td, _) = rig(false); td.s.letGo = { false }; _ = td.move(30, 0, at: edge, type: .leftMouseDragged); check(!td.s.remote, "dragging a window still does not cross")
+
     // 윈도우 → 맥
     func over(_ files: Bool = true) -> (Rig, () -> [String]) {
         let (r, l) = rig(); r.buttons = false; _ = r.hotkey(); _ = r.move(-340, 0); _ = r.click(.leftMouseDown); r.sent = []; return (r, l)

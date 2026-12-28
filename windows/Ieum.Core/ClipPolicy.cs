@@ -15,6 +15,8 @@ public sealed class ClipPolicy
     }
 
     public void DidReceive(string text) => shared = text;
+    /// <summary>글자가 아닌 것(사진)이 오갔다. 같은 글자를 다시 복사하면 다시 보내야 한다.</summary>
+    public void Forget() => shared = null;
 
     public static string FromWindows(string s) => s.Replace("\r\n", "\n");
     public static string ToWindows(string s) => FromWindows(s).Replace("\n", "\r\n");

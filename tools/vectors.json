@@ -1036,8 +1036,8 @@
     "frame0" : "15000000f4fdde2b13526a484feffde7e483cdf9cf58f510b4",
     "frame1" : "160000003ad9fc11df2d7ef23ac000f0a949340806d0c59821f4",
     "m2w" : "cee863a5257f9a90218d8f3fd345c9f129ed3df53f354369855bfb0e40e5ae1f",
-    "macPublic" : "04e4eacaf7966a6b44cfbc02531a02915e5c5d00f60dea7b8b962933ae91abfc3d1e5022cdbf5f60b0824451cfc9de9d22a49711a0b1648978c6ccefa63a7cfb61",
-    "macSignature" : "dba673a756764e95440d40e47901d849843c39eeb71f361a31cfc56a68bba16103c4afb6d0cdcf7ecb0f164add525ab5b2e941f73ace58ddf308e7f6a50c3c25",
+    "macPublic" : "044adf7d25e1c11511078d0d66b1be6bf1ce774d885f1a68af8bd3eac5d4d1b165040304f1063bffc60d0ecb9f138d0de3915231f317b32498ef9e55c93f144555",
+    "macSignature" : "f0bb1e8522dbbe2e7a41efcdcedb81e1d716bc5fbe96c634debd32b2e3bae5f007b286e5e9f248c220a4cbe3d4ef31d9f48dcac93476d249ac88895ed0c3a512",
     "pubM" : "04550f471003f3df97c3df506ac797f6721fb1a1fb7b8f6f83d224498a65c88e24136093d7012e509a73715cbd0b00a3cc0ff4b5c01b3ffa196ab1fb327036b8e6",
     "pubW" : "046ff03b949241ce1dadd43519e6960e0a85b41a69a05c328103aa2bce1594ca163c4f753a55bf01dc53f6c0b0c7eee78b40c6ff7d25a96e2282b989cef71c144a",
     "sas" : "325262",
@@ -1127,6 +1127,14 @@
     {
       "hex" : "4d01",
       "name" : "canPlace"
+    },
+    {
+      "hex" : "4e01",
+      "name" : "canImage"
+    },
+    {
+      "hex" : "4f03090807",
+      "name" : "clipPart"
     },
     {
       "hex" : "4201",

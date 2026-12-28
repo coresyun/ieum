@@ -44,6 +44,10 @@ enum Msg: Equatable {
     case place(x: Int32, y: Int32, w: Int32, h: Int32)
     /// place를 알아듣는 앱임.
     case canPlace
+    /// 클립보드 사진을 주고받을 수 있다(1.2.1부터). 이 소식을 보낸 상대에게만 clipPart를 보낸다.
+    case canImage
+    /// 클립보드 사진의 조각(Picture 참고).
+    case clipPart(flags: UInt8, Data)
     /// 더 새로운 앱이 보낸, 몰라도 되는 소식. 연결을 끊지 않고 넘긴다.
     case later(UInt8)
 
@@ -97,6 +101,8 @@ enum Msg: Equatable {
         case .fileAck(let id, let n): return Data([0x4B]) + le(id) + le(n)
         case .place(let x, let y, let w, let h): return Data([0x4C]) + le(x) + le(y) + le(w) + le(h)
         case .canPlace: return Data([0x4D, 1])
+        case .canImage: return Data([0x4E, 1])
+        case .clipPart(let f, let d): return Data([0x4F, f]) + d
         case .later(let t): return Data([t])
         }
     }
@@ -146,7 +152,12 @@ enum Msg: Equatable {
         case 0x4B: try need(12); return .fileAck(id: b.le(0), b.le(4))
         case 0x4C: try need(16); return .place(x: b.le(0), y: b.le(4), w: b.le(8), h: b.le(12))
         case 0x4D: if b.isEmpty { throw WireError.truncated }; return .canPlace
-        case 0x4E...0x6F: return .later(type)
+        case 0x4E: if b.isEmpty { throw WireError.truncated }; return .canImage
+        case 0x4F:
+            guard b.count > 1 else { throw WireError.truncated }
+            guard b.count <= 1 + Picture.chunk else { throw WireError.tooLong }
+            return .clipPart(flags: b[b.startIndex], Data(b.dropFirst()))
+        case 0x50...0x6F: return .later(type)
         default: throw WireError.unknownType(type)
         }
     }

@@ -4,6 +4,10 @@ import Carbon
 /// 맥 포인터를 숨기고 제자리에 묶는다.
 private final class MacCursor: CursorControl {
     private var parked = CGPoint.zero
+    private var slipped = 0, hidden = 0, far = 0.0
+    private var again = 0.0                 // 다음에 다시 숨기고 묶을 때
+    /// 포인터가 보이는지(맥이 더는 공개하지 않는 기능이라, 없으면 다시 숨기지 않는다).
+    private let visible: (@convention(c) () -> Int32)? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGCursorIsVisible").map { unsafeBitCast($0, to: (@convention(c) () -> Int32).self) }
 
     init() {
         // 뒤에 떠 있는 앱도 포인터를 숨길 수 있게 한다(공개되지 않은 기능이라, 없으면 포인터가 멈춘 채 보이기만 한다)
@@ -23,14 +27,33 @@ private final class MacCursor: CursorControl {
         parked = CGEvent(source: nil)?.location ?? .zero
         CGAssociateMouseAndMouseCursorPosition(0)
         CGDisplayHideCursor(CGMainDisplayID())
+        again = CACurrentMediaTime() + 0.5
+        slipped = 0; hidden = 1; far = 0
     }
+    /// 묶어 둔 포인터가 움직였으면 맥이 묶음을 풀어 버린 것이다(윈도우를 쓰는데 맥 포인터가 같이 움직임). 다시 묶고 숨긴다.
     func keep(_ p: CGPoint) {
+        // 신호에 적힌 자리는 묶여 있어도 매번 달라진다. 풀렸는지는 포인터가 실제로 있는 자리로 가린다
+        if let real = CGEvent(source: nil)?.location, abs(real.x - parked.x) > 0.5 || abs(real.y - parked.y) > 0.5 {
+            slipped += 1; far = max(far, hypot(real.x - parked.x, real.y - parked.y))
+            CGAssociateMouseAndMouseCursorPosition(0)
+            CGWarpMouseCursorPosition(parked)
+            if visible?() ?? 0 != 0 { CGDisplayHideCursor(CGMainDisplayID()); hidden += 1 }
+        }
+        // 맥이 포인터가 보이는지를 늘 바르게 알려 주지는 않는다. 다른 앱이 포인터를 다시 보이게 하거나 묶음을 풀어도 오래가지 않게, 0.5초마다 묻지 않고 다시 숨기고 묶는다
+        // (숨긴 횟수만큼 돌아올 때 되돌린다)
+        let now = CACurrentMediaTime()
+        if now >= again {
+            again = now + 0.5
+            CGAssociateMouseAndMouseCursorPosition(0)
+            if hidden < 1000 { CGDisplayHideCursor(CGMainDisplayID()); hidden += 1 }
+        }
         if abs(p.x - parked.x) > 2 || abs(p.y - parked.y) > 2 { CGWarpMouseCursorPosition(parked) }
     }
     func release(at p: CGPoint?) {
         CGWarpMouseCursorPosition(p ?? parked)
         CGAssociateMouseAndMouseCursorPosition(1)
-        CGDisplayShowCursor(CGMainDisplayID())
+        for _ in 0..<hidden { CGDisplayShowCursor(CGMainDisplayID()) }
+        if slipped > 0 { Log.write("포인터", "윈도우를 쓰는 동안 맥 포인터가 \(slipped)번 풀려 다시 묶음(가장 멀리 \(Int(far))px)") }
     }
 }
 
@@ -114,8 +137,8 @@ final class Capture: NSObject {
     func setScale(_ percent: UInt16) { run { self.switcher.setScale(percent) } }
     func receive(_ m: Msg) { run { self.switcher.receive(m) } }
     /// 파일 끌기에 쓰는 일들. 모두 입력을 가로채는 스레드에서 불리므로 오래 걸리면 안 된다.
-    func setDrag(press: @escaping () -> Void, files: @escaping () -> Msg?, carryOut: @escaping () -> Void, carryEnd: @escaping () -> Void, carryIn: @escaping (UInt32, [DragItem], CGPoint?) -> Void) {
-        run { [switcher] in switcher.onPress = press; switcher.dragged = files; switcher.onCarryOut = carryOut; switcher.onCarryEnd = carryEnd; switcher.onCarryIn = carryIn }
+    func setDrag(press: @escaping () -> Void, files: @escaping () -> Msg?, letGo: @escaping () -> Bool, carryOut: @escaping () -> Void, carryEnd: @escaping () -> Void, carryIn: @escaping (UInt32, [DragItem], CGPoint?) -> Void) {
+        run { [switcher] in switcher.onPress = press; switcher.dragged = files; switcher.letGo = letGo; switcher.onCarryOut = carryOut; switcher.onCarryEnd = carryEnd; switcher.onCarryIn = carryIn }
     }
     func setConnected(_ on: Bool) { run { self.switcher.setConnected(on) } }
     func setScreen(width: Int32, height: Int32) { run { self.switcher.setScreen(width: width, height: height) } }

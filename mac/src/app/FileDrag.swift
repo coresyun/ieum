@@ -24,8 +24,11 @@ enum Synthetic {
 
 /// 마우스 바로 아래에 잠깐 까는 보이지 않는 창.
 private final class Pad: NSPanel {
-    init(at p: CGPoint, view: NSView) {
-        super.init(contentRect: Pad.rect(p), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    private let wide: Bool
+    /// wide면 모든 화면을 덮는다(누른 채 움직이는 포인터를 받을 때). 아니면 p 둘레만 덮는다.
+    init(at p: CGPoint, view: NSView, wide: Bool = false) {
+        self.wide = wide
+        super.init(contentRect: Pad.rect(p, wide), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
         level = .popUpMenu; collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         isOpaque = false; backgroundColor = NSColor(white: 1, alpha: 0.005); hasShadow = false
@@ -33,12 +36,16 @@ private final class Pad: NSPanel {
         contentView = view
     }
     override func constrainFrameRect(_ f: NSRect, to s: NSScreen?) -> NSRect { f }      // 화면 끝에 걸쳐도 밀려나지 않게
-    /// CG 좌표(왼쪽 위 기준)를 AppKit 좌표(왼쪽 아래 기준)로 바꾼, p 둘레의 자리.
-    static func rect(_ p: CGPoint) -> NSRect {
+    /// CG 좌표(왼쪽 위 기준)를 AppKit 좌표(왼쪽 아래 기준)로 바꾼, p 둘레의 자리. wide면 모든 화면:
+    /// 손이 버튼을 누른 채 계속 움직이면, 둘레에만 깐 창은 옮겨지기 전에 포인터가 벗어나 누름이 빗나간다.
+    static func rect(_ p: CGPoint, _ wide: Bool) -> NSRect {
+        if wide { return NSScreen.screens.reduce(NSRect.null) { $0.union($1.frame) } }
         let top = NSScreen.screens.first?.frame.maxY ?? 0, r: CGFloat = 60
         return NSRect(x: p.x - r, y: top - p.y - r, width: r * 2, height: r * 2)
     }
-    func center(at p: CGPoint) { setFrame(Pad.rect(p), display: false) }
+    /// CG 좌표(왼쪽 위 기준)의 점을 이 창 안의 자리로.
+    func spot(_ p: CGPoint) -> NSPoint { convertPoint(fromScreen: NSPoint(x: p.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - p.y)) }
+    func center(at p: CGPoint) { setFrame(Pad.rect(p, wide), display: false) }
 }
 
 /// 맥에서 끌고 있는 파일을 알아내고, 윈도우로 넘어가면 맥 쪽 끌기를 취소한다.
@@ -102,6 +109,11 @@ final class DragIn: NSObject, NSDraggingSource, NSFilePromiseProviderDelegate {
     private let writes = OperationQueue()
     private var pad: Pad?, id: UInt32 = 0, items: [DragItem] = []
     private var pressed: CGPoint?                   // 가짜로 눌러 둔 자리(끌기가 시작되면 비운다)
+    private let lock = NSLock()
+    private var held = false                        // 지금 맥에서 윈도우 파일을 끌고 있다(lock 안에서)
+
+    /// 입력을 가로채는 스레드에서 부른다. 윈도우 파일을 끌고 있었으면 true(이어서 맥의 끌기를 없던 일로 끝내야 한다).
+    func letGo() -> Bool { lock.withLock { let h = held; held = false; return h } }
 
     init(receiver: FileReceiver, cancelled: @escaping (UInt32) -> Void) { self.receiver = receiver; self.cancelled = cancelled }
 
@@ -109,7 +121,7 @@ final class DragIn: NSObject, NSDraggingSource, NSFilePromiseProviderDelegate {
     func begin(_ id: UInt32, _ items: [DragItem], at p: CGPoint) {
         close()
         self.id = id; self.items = items
-        let grip = Grip(), pad = Pad(at: p, view: grip)
+        let grip = Grip(), pad = Pad(at: p, view: grip, wide: true)
         self.pad = pad
         grip.onDown = { [weak self, weak grip] e in if let self, let grip { self.start(e, grip) } }
         pad.orderFrontRegardless()
@@ -121,8 +133,18 @@ final class DragIn: NSObject, NSDraggingSource, NSFilePromiseProviderDelegate {
             let now = CGEvent(source: nil)?.location ?? p
             pad.center(at: now)
             Synthetic.mouse(.leftMouseDown, now); self.pressed = now
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                if let self, self.pad === pad, grip.onDown != nil { self.giveUp("누름이 전해지지 않음") }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self, weak grip] in
+                guard let self, let grip, self.pad === pad, grip.onDown != nil else { return }
+                // 가짜 누름이 창에 닿지 않았다. 무엇이 가로막았는지 적고, 손은 아직 누른 채이므로 신호 없이 바로 이어서 끈다
+                let at = CGEvent(source: nil)?.location ?? now
+                Log.write("파일", "누름이 전해지지 않아 바로 이어 끎")
+                guard CGEventSource.buttonState(.hidSystemState, button: .left) else { return self.giveUp("손을 먼저 뗌") }
+                pad.center(at: at)
+                if let p = self.pressed { self.pressed = nil; Synthetic.mouse(.leftMouseUp, p) }
+                guard let e = NSEvent.mouseEvent(with: .leftMouseDown, location: pad.spot(at), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: pad.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return self.giveUp("누름이 전해지지 않음") }
+                grip.onDown = nil
+                self.start(e, grip)
             }
         }
     }
@@ -143,6 +165,7 @@ final class DragIn: NSObject, NSDraggingSource, NSFilePromiseProviderDelegate {
         s.draggingFormation = .pile
         s.animatesToStartingPositionsOnCancelOrFail = false
         pad?.ignoresMouseEvents = true              // 이음 창 위에 놓이지 않게
+        lock.withLock { held = true }
         Log.write("파일", "윈도우에서 \(items.count)개 끌고 옴")
     }
 
@@ -155,6 +178,7 @@ final class DragIn: NSObject, NSDraggingSource, NSFilePromiseProviderDelegate {
 
     func draggingSession(_ s: NSDraggingSession, sourceOperationMaskFor c: NSDraggingContext) -> NSDragOperation { .copy }
     func draggingSession(_ s: NSDraggingSession, endedAt p: NSPoint, operation: NSDragOperation) {
+        lock.withLock { held = false }
         if operation == [] { cancelled(id) }
         close()
     }
@@ -193,6 +217,11 @@ final class Files {
                 guard let u = out.files(), let m = sender.offer(u) else { return nil }
                 Log.write("파일", "맥에서 \(u.count)개 끌고 감")
                 return m
+            },
+            letGo: { [into] in
+                guard into.letGo() else { return false }
+                Log.write("파일", "윈도우에서 끌고 온 것을 내려놓고 넘어감")
+                return true
             },
             carryOut: { [out] in out.cancel(at: CGEvent(source: nil)?.location ?? .zero) },
             carryEnd: { [out] in out.finish() },

@@ -37,7 +37,7 @@ try
     };
     session.StateChanged += s =>
     {
-        if (s is Connected) { session.Send(new CanFiles()); return; }
+        if (s is Connected) { session.Send(new CanFiles()); session.Send(new CanImage()); return; }
         pacer.Clear(); drag.Lost(); router.ReleaseAll(); sender.Stop(); receiver.Lost();
     };
     session.Start();

@@ -47,6 +47,10 @@ public sealed record FileDone(uint Id, ushort Item, bool Ok) : FileMsg;
 /// <summary>지금까지 저장한 바이트.</summary>
 public sealed record FileAck(uint Id, ulong Bytes) : FileMsg;
 /// <summary>더 새로운 앱이 보낸, 몰라도 되는 소식. 연결을 끊지 않고 넘긴다.</summary>
+/// <summary>클립보드 사진을 주고받을 수 있다(1.2.1부터). 이 소식을 보낸 상대에게만 ClipPart를 보낸다.</summary>
+public sealed record CanImage : Msg;
+/// <summary>클립보드 사진의 조각(Picture 참고).</summary>
+public sealed record ClipPart(byte Flags, byte[] Bytes) : Msg;
 public sealed record Later(byte Type) : Msg;
 
 /// <summary>두 컴퓨터가 주고받는 메시지. 첫 바이트가 종류, 나머지는 리틀 엔디언.</summary>
@@ -90,6 +94,8 @@ public static class Wire
         FileAck a => [.. U32(0x4B, a.Id), .. L64(a.Bytes)],
         Place p => [.. U32(0x4C, (uint)p.X), .. U32(0, (uint)p.Y).AsSpan(1), .. U32(0, (uint)p.W).AsSpan(1), .. U32(0, (uint)p.H).AsSpan(1)],
         CanPlace => [0x4D, 1],
+        CanImage => [0x4E, 1],
+        ClipPart p => [0x4F, p.Flags, .. p.Bytes],
         Later l => [l.Type],
         _ => throw new WireException("모르는 메시지"),
     };
@@ -132,7 +138,11 @@ public static class Wire
             case 0x4B: Need(b, 12); return new FileAck(R32(b), R64(b[4..]));
             case 0x4C: Need(b, 16); return new Place((int)R32(b), (int)R32(b[4..]), (int)R32(b[8..]), (int)R32(b[12..]));
             case 0x4D: if (b.IsEmpty) throw new WireException("잘림"); return new CanPlace();
-            case >= 0x4E and <= 0x6F: return new Later(d[0]);
+            case 0x4E: if (b.IsEmpty) throw new WireException("잘림"); return new CanImage();
+            case 0x4F:
+                if (b.Length is <= 1 or > 1 + Picture.Chunk) throw new WireException("사진 조각의 길이가 이상함");
+                return new ClipPart(b[0], b[1..].ToArray());
+            case >= 0x50 and <= 0x6F: return new Later(d[0]);
             default: throw new WireException($"모르는 종류 0x{d[0]:x2}");
         }
     }

@@ -12,4 +12,6 @@ struct ClipPolicy {
     }
 
     mutating func didReceive(text: String) { shared = text }
+    /// 글자가 아닌 것(사진)이 오갔다. 같은 글자를 다시 복사하면 다시 보내야 한다.
+    mutating func forget() { shared = nil }
 }

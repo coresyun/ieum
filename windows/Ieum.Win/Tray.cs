@@ -37,6 +37,8 @@ sealed class Tray
     int shift;                          // 맥에서 이 화면을 가운데에서 옆으로 밀어 놓은 거리
     Place? place;                       // 맥에서 이 화면을 놓은 자리와 크기(0.7부터 온다. 오면 shift 대신 쓴다)
     string? incoming;                   // 맥에서 온, 아직 넣지 않은 글자
+    Picture.Image? incomingPicture;     // 맥에서 온, 아직 넣지 않은 사진
+    readonly Picture.Joiner pictures = new();
 
     public nint Hwnd { get; }
     /// <summary>복사 알림의 ✕를 누름.</summary>
@@ -78,7 +80,12 @@ sealed class Tray
 
         clipboard = new ClipboardWin(Hwnd, session);
         clipboard.Listen();
-        session.MsgReceived += m => { if (m is ClipText c) { incoming = c.Text; PostMessageW(Hwnd, ClipMsg, 0, 0); } };
+        session.MsgReceived += m =>
+        {
+            if (m is ClipText c) { incoming = c.Text; PostMessageW(Hwnd, ClipMsg, 0, 0); }
+            else if (m is CanImage) clipboard.ImagesOk = true;
+            else if (m is ClipPart p && pictures.Add(p) is { } pic) { incomingPicture = pic; PostMessageW(Hwnd, ClipMsg, 0, 0); }
+        };
         session.MsgReceived += m => { if (m is Displays d) Ui(() => { mac = d; ShowBoard(); }); if (m is Shift s) Ui(() => { shift = s.Value; ShowBoard(); }); if (m is Place p) Ui(() => { place = p; ShowBoard(); }); };
         session.StateChanged += SetState;
         session.PairCode += (code, answer) => Ui(() => AskCode(code, answer));
@@ -227,7 +234,12 @@ sealed class Tray
             if (msg == WM_TIMER && w == BoardTimer) { ShowBoard(); return 0; }
             if (msg == WM_TIMER && w == CardTimer) { card.Tick(); Changed(); return 0; }
             if (msg == WM_TIMER) { guide.Tick(Now); Changed(); return 0; }
-            if (msg == ClipMsg) { if (Interlocked.Exchange(ref incoming, null) is { } t) clipboard.Set(t); return 0; }
+            if (msg == ClipMsg)
+            {
+                if (Interlocked.Exchange(ref incoming, null) is { } t) clipboard.Set(t);
+                if (Interlocked.Exchange(ref incomingPicture, null) is { } pic) clipboard.Set(pic);
+                return 0;
+            }
             if (msg == WM_CLIPBOARDUPDATE) { clipboard.Changed(); return 0; }
             if (msg == ShowMsg)                  // 같은 버전을 또 실행함 → 새로 켜지 않고 지금 창을 보여 준다
             {

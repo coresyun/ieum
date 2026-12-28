@@ -13,6 +13,7 @@ let wireSamples: [(String, Msg)] = [
     ("key", .key(usage: 0x04, down: true)), ("keyUp", .key(usage: 0xE0, down: false)),
     ("releaseAll", .releaseAll), ("clipText", .clipText("이음 🙂\r\nabc")), ("bye", .bye(4)),
     ("displays", .displays(sampleMac)), ("later", .later(0x55)), ("shift", .shift(-420)), ("place", .place(x: -648, y: 0, w: 648, h: 1152)), ("canPlace", .canPlace),
+    ("canImage", .canImage), ("clipPart", .clipPart(flags: 3, Data([9, 8, 7]))),
     ("canFiles", .canFiles), ("dragProbe", .dragProbe), ("dragCancel", .dragCancel(7)),
     ("dragOffer", .dragOffer(id: 0xDEADBEEF, items: [DragItem(name: "기획안.pdf", dir: false), DragItem(name: "사진", dir: true)])),
     ("fileGet", .fileGet(id: 7, item: 258)), ("fileTotal", .fileTotal(id: 7, files: 3, bytes: 5_000_000_000)),
@@ -26,6 +27,20 @@ func wireTests() {
     check(Msg.key(usage: 0x04, down: true).encode().hex == "16040001", "key bytes")
     check(Msg.wheel(dy: -120, dx: 0).encode().hex == "1588ff0000", "wheel bytes")
     check(Msg.enter(x: 65535, y: 0).encode().hex == "11ffff0000", "enter bytes")
+    // 사진: 조각으로 나눴다가 모으면 그대로여야 한다
+    var seed: UInt32 = 1
+    let px = Data((0..<(700 * 500 * 4)).map { _ in seed = seed &* 1_664_525 &+ 1_013_904_223; return UInt8(seed >> 24) })      // 잘 눌리지 않는 그림
+    // 윈도우가 누른 것과 바이트까지 같아야 서로 풀 수 있다(C# 검사에 같은 값이 있다)
+    if let t = Picture.pack(width: 2, height: 2, bgra: Data(1...16)), case .clipPart(_, let d) = t[0] { check(d.hex == "020000000200000063646266616563e7e0e4e2e6e1e5e3170000", "picture bytes match windows \(d.hex)") } else { check(false, "tiny picture packs") }
+    let parts = Picture.pack(width: 700, height: 500, bgra: px) ?? []
+    var jn = Picture.Joiner(), got: (width: Int, height: Int, bgra: Data)?
+    for p in parts { if case .clipPart(let f, let d) = p, let m = try? Msg.decode(p.encode()), m == p { got = jn.add(flags: f, d) ?? got } }
+    check(parts.count > 1 && got?.width == 700 && got?.height == 500 && got?.bgra == px, "picture survives split and join (\(parts.count) parts)")
+    var bad = Picture.Joiner()
+    check(bad.add(flags: Picture.last, Data([1, 2, 3])) == nil, "a last part without a first is dropped")
+    check(bad.add(flags: Picture.first | Picture.last, Data(repeating: 7, count: 40)) == nil, "garbage is not a picture")
+    check(Picture.pack(width: 3, height: 3, bgra: Data(count: 5)) == nil, "wrong size is not packed")
+    throwsError("part too long") { _ = try Msg.decode(Data([0x4F, 1]) + Data(count: Picture.chunk + 1)) }
     throwsError("empty") { _ = try Msg.decode(Data()) }
     throwsError("unknown type") { _ = try Msg.decode(Data([0x7F])) }
     throwsError("truncated") { _ = try Msg.decode(Data([0x13, 0x01])) }

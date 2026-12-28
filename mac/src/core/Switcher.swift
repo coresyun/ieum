@@ -24,6 +24,8 @@ final class Switcher {
     var onPress: (() -> Void)?
     /// 맥에서 파일을 끌고 있으면 그 목록(dragOffer).
     var dragged: () -> Msg? = { nil }
+    /// 윈도우에서 끌고 와 아직 놓지 않은 파일을 내려놓는다(끌기를 없던 일로 한다). 그런 파일이 있었으면 true.
+    var letGo: () -> Bool = { false }
     /// 파일을 끌고 윈도우로 넘어감 → 맥 쪽 끌기를 취소해야 한다.
     var onCarryOut: (() -> Void)?
     /// 끌고 간 파일을 윈도우에 놓았거나, 놓지 않고 돌아옴.
@@ -43,6 +45,7 @@ final class Switcher {
     private var pushSide = Edge.right
     private var hotkeyHeld = false
     private var carried: UInt32?                    // 맥에서 끌고 간 파일
+    private var tidy = false                        // 끌기를 내려놓고 넘어옴: 손을 떼거나 돌아갈 때 맥 쪽을 정리한다
     private var incoming: (id: UInt32, items: [DragItem])?      // 윈도우에서 끌고 있는 파일
     private var probed = false
     private var wheelY = 0, wheelX = 0              // 아직 못 보낸 휠 조각
@@ -95,17 +98,18 @@ final class Switcher {
 
     // MARK: 넘어가기·돌아오기
 
-    private func enter(_ at: (side: Edge, f: Double)?, carrying offer: Msg? = nil) {
+    private func enter(_ at: (side: Edge, f: Double)?, carrying offer: Msg? = nil, letGo: Bool = false) {
         push = 0
         guard connected, state.screen != nil else { if at == nil { onBlocked?(.notConnected) }; return }
         guard !secureInput() else { onBlocked?(.secureInput); return }
-        guard offer != nil || !buttonsDown() else { return }
+        guard offer != nil || letGo || !buttonsDown() else { return }
         _ = frame(screens()); wheelX = 0; wheelY = 0
         cursor.hold()
         if case .dragOffer(let id, _)? = offer { carried = id; send(offer!) }
         incoming = nil; probed = false
         state.enter(at: at?.f, side: at?.side, carrying: offer != nil).forEach(send)
-        if offer != nil { onCarryOut?() }
+        if offer != nil || letGo { onCarryOut?() }
+        tidy = letGo
         onRemote?(true)
     }
 
@@ -113,8 +117,8 @@ final class Switcher {
         guard state.remote else { return }
         // 놓기 전에 돌아오면 끌고 간 파일은 없던 일이 된다
         if state.dragging, let id = carried { send(.dragCancel(id)) }
-        if carried != nil { onCarryEnd?() }
-        carried = nil; incoming = nil; probed = false
+        if carried != nil || tidy { onCarryEnd?() }
+        carried = nil; incoming = nil; probed = false; tidy = false
         state.leave().forEach(send)
         push = 0
         cursor.release(at: p)
@@ -199,6 +203,8 @@ final class Switcher {
         if push >= SwitchState.pushNeeded {
             let offer = dragging ? dragged() : nil
             // 창이나 글자를 끌 때는 넘어가지 않는다. 파일을 알아보는 사이에 손을 뗐어도 넘어가지 않는다(윈도우에 버튼이 눌린 채 남지 않게)
+            // 윈도우에서 끌고 온 파일을 든 채 되돌아가면, 그 끌기는 내려놓고(파일은 윈도우 원래 자리에 그대로) 포인터만 넘어간다
+            if dragging, offer == nil, buttonsDown(), letGo() { enter(c, letGo: true); return !state.remote }
             guard !dragging || offer != nil && buttonsDown() else { push = 0; return true }
             enter(c, carrying: offer)
         }
@@ -210,6 +216,7 @@ final class Switcher {
         guard state.remote else { if down, n == 0 { onPress?() }; return true }
         guard (0...4).contains(n) else { return !down }
         let pass = forward(state.button(UInt8(n + 1), down: down))
+        if tidy, !down, n == 0 { tidy = false; onCarryEnd?() }
         if !state.dragging { if carried != nil { onCarryEnd?() }; carried = nil; incoming = nil }
         if !state.holding { probed = false }
         return pass

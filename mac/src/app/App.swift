@@ -43,19 +43,22 @@ final class App: NSObject, NSApplicationDelegate {
         monitors = Monitors(link: link)
         files = Files(link: link, capture: capture)
         menu = MenuController(link: link, capture: capture, monitors: monitors)
-        link.onState = { [menu, capture, monitors, files] s in
+        link.onState = { [weak self, link, menu, capture, monitors, files] s in
             menu!.setState(s)
             var on = false
             if case .connected = s { on = true }
             capture!.setConnected(on); monitors!.setConnected(on); files!.setConnected(on)
+            if on { link!.send(.canImage) } else { self?.clipboard?.imagesOK = false }
         }
-        clipboard = Clipboard { [link] in link!.send(.clipText($0)) }
+        clipboard = Clipboard(send: { [link] in link!.send(.clipText($0)) }, sendPart: { [link] in link!.send($0) })
         link.onMsg = { [capture, clipboard, monitors] m in
             switch m {
             case .screenInfo(let w, let h): capture!.setScreen(width: w, height: h); monitors!.receive(width: w, height: h)
             case .displays(let d): capture!.setScale(d.scale); monitors!.receive(d)
             case .canPlace: monitors!.receivePlaces()
             case .clipText(let t): clipboard!.receive(t)
+            case .canImage: clipboard!.imagesOK = true
+            case .clipPart(let f, let d): clipboard!.receive(part: f, d)
             default: break
             }
         }
