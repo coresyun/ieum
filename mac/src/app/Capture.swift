@@ -5,7 +5,7 @@ import Carbon
 private final class MacCursor: CursorControl {
     private var parked = CGPoint.zero
     private var slipped = 0, hidden = 0, far = 0.0
-    private var streak = 0                  // 숨겨도 포인터가 잇달아 다시 보인 횟수
+    private var streak = 0, closed = 0, wait = 0.0      // 숨겨도 포인터가 잇달아 다시 보인 횟수, 미션 컨트롤을 닫은 횟수, 다시 셀 때
     private var again = 0.0                 // 다음에 다시 숨기고 묶을 때
     /// 포인터가 보이는지(맥이 더는 공개하지 않는 기능이라, 없으면 다시 숨기지 않는다).
     private let visible: (@convention(c) () -> Int32)? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGCursorIsVisible").map { unsafeBitCast($0, to: (@convention(c) () -> Int32).self) }
@@ -29,10 +29,10 @@ private final class MacCursor: CursorControl {
         CGAssociateMouseAndMouseCursorPosition(0)
         CGDisplayHideCursor(CGMainDisplayID())
         again = CACurrentMediaTime() + 0.5
-        slipped = 0; hidden = 1; far = 0; streak = 0
+        slipped = 0; hidden = 1; far = 0; streak = 0; closed = 0; wait = 0
     }
     /// 묶어 둔 포인터가 움직였으면 맥이 묶음을 풀어 버린 것이다(윈도우를 쓰는데 맥 포인터가 같이 움직임). 다시 묶고 숨긴다.
-    func keep(_ p: CGPoint) -> Bool {
+    func keep(_ p: CGPoint) {
         // 신호에 적힌 자리는 묶여 있어도 매번 달라진다. 풀렸는지는 포인터가 실제로 있는 자리로 가린다
         if let real = CGEvent(source: nil)?.location, abs(real.x - parked.x) > 2 || abs(real.y - parked.y) > 2 {
             slipped += 1; far = max(far, hypot(real.x - parked.x, real.y - parked.y))
@@ -50,8 +50,13 @@ private final class MacCursor: CursorControl {
         }
         if visible?() ?? 0 != 0 { streak += 1; CGDisplayHideCursor(CGMainDisplayID()); hidden += 1 } else { streak = 0 }
         if abs(p.x - parked.x) > 2 || abs(p.y - parked.y) > 2 { CGWarpMouseCursorPosition(parked) }
-        // 숨겨도 서른 번 잇달아 다시 보이면 맥이 화면을 차지한 것이다(미션 컨트롤). 평소에는 한 번도 다시 보이지 않는다
-        return streak >= 30
+        // 숨겨도 열 번 잇달아 다시 보이면 맥이 화면을 차지한 것이다(미션 컨트롤). 그대로 두면 맥 포인터가 같이 움직이므로 Esc를 보내 닫는다.
+        // 평소에는 한 번도 다시 보이지 않는다. 닫히는 동안에는 세지 않고, 넘어가 있는 동안 두 번까지만 한다
+        if streak >= 10, closed < 2, now >= wait {
+            streak = 0; closed += 1; wait = now + 1
+            Synthetic.key(53)
+            Log.write("포인터", "맥이 포인터를 다시 보이게 해(미션 컨트롤) 닫음")
+        }
     }
     func release(at p: CGPoint?) {
         CGWarpMouseCursorPosition(p ?? parked)

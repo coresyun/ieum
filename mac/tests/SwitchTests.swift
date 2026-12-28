@@ -4,8 +4,7 @@ import Foundation
 private final class FakeCursor: CursorControl {
     var held = false, releasedAt: CGPoint?
     func hold() { held = true; releasedAt = nil }
-    var taken = false
-    func keep(_ p: CGPoint) -> Bool { taken }
+    func keep(_ p: CGPoint) {}
     func release(at p: CGPoint?) { held = false; releasedAt = p }
 }
 
@@ -131,13 +130,6 @@ private func carryTests() {
     check(!mk.s.remote && marks.count == 2, "ending does not report again")
     mk.s.mark(.right, at: 0.5) { marks.append($0) }; mk.s.setConnected(false)
     check(marks.count == 3 && marks[2] == nil, "losing the link gives up \(marks)")
-
-    // 맥이 포인터를 가져가면(미션 컨트롤) 맥으로 돌아온다
-    let (tk, _) = rig(false); tk.buttons = false
-    _ = tk.move(30, 0, at: edge); check(tk.s.remote, "over on windows")
-    _ = tk.move(5, 0); check(tk.s.remote, "stays while the pointer is held")
-    tk.cursor.taken = true; tk.sent = []
-    check(tk.move(5, 0) && !tk.s.remote && tk.sent.last == .leave, "comes back when the mac takes the pointer \(tk.sent)")
 
     // 윈도우 → 맥
     func over(_ files: Bool = true) -> (Rig, () -> [String]) {

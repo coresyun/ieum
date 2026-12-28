@@ -1,12 +1,14 @@
 namespace Ieum.Core;
 
 /// <summary>네트워크가 고르지 않아 마우스 이동이 한참 안 오다 한꺼번에 몰려 닿을 때, 그것을 원래 간격으로 펴서 넘긴다.
-/// 끊겼던 만큼만 늦추고(가장 길게 50ms), 2초 동안 몰려 닿지 않으면 다시 바로 넘긴다. 고른 네트워크에서는 아무것도 늦추지 않는다.
+/// 끊겼던 만큼만 늦추고(가장 길게 50ms), 2초 동안 열 번 넘게 몰려 닿지 않으면 바로 넘긴다. 고른 네트워크에서는 아무것도 늦추지 않는다.
 /// 이동이 아닌 것(버튼·키·휠 등)은 앞선 이동 바로 뒤에 넘겨 순서를 지킨다.
 /// Push는 받는 스레드에서, Pump는 시간 맞춰 깨어나는 스레드에서 부른다. deliver는 한 번에 한 스레드에서만 불린다.</summary>
 public sealed class Smoother(Action<Msg> deliver, Action? wake = null)
 {
     public const double Cap = 0.050, Window = 2.0;
+    /// <summary>창 안에서 이만큼은 몰려 닿아야 고르지 않은 네트워크로 본다. 고른 네트워크에서 어쩌다 한 번 끊긴 것까지 펴면 포인터가 손보다 늦게 따라온다.</summary>
+    public const int Often = 10;
     const double Fresh = 0.004;                     // 이보다 촘촘히 닿으면 몰려 닿은 것으로 본다
     readonly object gate = new();
     readonly Queue<(Msg Msg, double Due)> queue = new();
@@ -72,7 +74,7 @@ public sealed class Smoother(Action<Msg> deliver, Action? wake = null)
         if (recent.Count >= 16) step = Math.Clamp((now - recent.Peek()) / (recent.Count - 1), 0.004, 0.016);
         while (needs.Count > 0 && now - needs.Peek().At > Window) needs.Dequeue();
         delay = 0;
-        foreach (var n in needs) delay = Math.Max(delay, n.Need);
+        if (needs.Count >= Often) foreach (var n in needs) delay = Math.Max(delay, n.Need);
         if (delay > delayMax) delayMax = delay;
         if (delay == 0) return Math.Max(now, lastDue);                          // 고른 네트워크: 그대로 넘긴다
         var ahead = lastDue - now;                                              // 지금 쌓여 있는 여유

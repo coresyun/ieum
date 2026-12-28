@@ -15,6 +15,8 @@ try
 {
     Log.Start(dir);
     Log.Write("시작", $"이음 {v.ToString(2)} 윈도우 {Environment.OSVersion.Version}");
+    // 다른 프로그램이 바쁠 때(창을 끌거나 무거운 작업) 마우스 재현이 밀리지 않게 차례를 앞에 둔다
+    try { System.Diagnostics.Process.GetCurrentProcess().PriorityClass = System.Diagnostics.ProcessPriorityClass.High; } catch (Exception e) { Log.Write("시작", "우선순위를 높이지 못함: " + e.GetType().Name); }
     AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Write("오류", e.ExceptionObject.ToString() ?? "");
     Startup.Refresh();
     var id = Identity.LoadOrCreate(Path.Combine(dir, "identity.bin"), new DpapiProtector());

@@ -14,6 +14,15 @@ enum Synthetic {
         s?.setLocalEventsFilterDuringSuppressionState(all, state: .eventSuppressionStateRemoteMouseDrag)
         return s
     }()
+    /// 키를 한 번 눌렀다 뗀다.
+    static func key(_ code: CGKeyCode) {
+        for down in [true, false] {
+            guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return }
+            e.flags = []
+            e.setIntegerValueField(.eventSourceUserData, value: mark)
+            e.post(tap: .cghidEventTap)
+        }
+    }
     static func mouse(_ t: CGEventType, _ p: CGPoint) {
         guard let e = CGEvent(mouseEventSource: source, mouseType: t, mouseCursorPosition: p, mouseButton: .left) else { return }
         e.setIntegerValueField(.mouseEventClickState, value: 1)

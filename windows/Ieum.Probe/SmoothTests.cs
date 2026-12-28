@@ -10,7 +10,7 @@ static class SmoothSim
 
     public sealed record Result(int Frames, int Frozen, double GapMax, int Jump, double LateAvg, double LateMax);
 
-    /// <summary>kind: 0 유선(0.9~1.4ms), 1 고르지 않은 Wi-Fi, 2 거기에 가끔 200ms 넘게 튐.</summary>
+    /// <summary>kind: 0 유선(0.9~1.4ms), 1 고르지 않은 Wi-Fi, 2 거기에 가끔 200ms 넘게 튐, 3 유선인데 0.5초쯤마다 한 번 10~50ms 끊김.</summary>
     public static (Result Before, Result After) Run(int kind, double seconds = 30, int seed = 7)
     {
         var rnd = new Random(seed);
@@ -18,7 +18,8 @@ static class SmoothSim
         double[] send = new double[n], arrive = new double[n];
         for (int i = 0; i < n; i++)
         {
-            var d = kind == 0 ? 0.9 + rnd.NextDouble() * 0.5 : Wifi[rnd.Next(Wifi.Length)];
+            var d = kind is 0 or 3 ? 0.9 + rnd.NextDouble() * 0.5 : Wifi[rnd.Next(Wifi.Length)];
+            if (kind == 3 && rnd.Next(70) == 0) d = 10 + rnd.Next(40);
             if (kind == 2 && rnd.Next(400) == 0) d = 200 + rnd.Next(40);
             send[i] = 1 + i * 0.007;
             arrive[i] = Math.Max(i > 0 ? arrive[i - 1] : 0, send[i] + d / 1000);      // TCP라 순서대로 닿는다
@@ -62,8 +63,8 @@ static class SmoothSim
 
     public static int Print()
     {
-        string[] names = ["유선(고른 네트워크)", "고르지 않은 Wi-Fi", "고르지 않은 Wi-Fi + 가끔 200ms 튐"];
-        for (int k = 0; k < 3; k++)
+        string[] names = ["유선(고른 네트워크)", "고르지 않은 Wi-Fi", "고르지 않은 Wi-Fi + 가끔 200ms 튐", "유선 + 0.5초쯤마다 한 번 끊김"];
+        for (int k = 0; k < 4; k++)
         {
             var (b, a) = Run(k);
             Console.WriteLine($"[{names[k]}] 화면 {b.Frames}장(30초)");
@@ -86,21 +87,28 @@ static partial class SelfTest
         Check(b.Frozen > 20 && a.Frozen * 2 < b.Frozen && a.Jump < b.Jump, $"smooth: wifi freezes cut {b} {a}");
         Check(a.LateMax <= b.LateMax + Smoother.Cap * 1000 + 1, $"smooth: delay bounded {b.LateMax} {a.LateMax}");
 
+        // 고른 네트워크에서 어쩌다 한 번 끊기는 것은 펴지 않는다(펴면 포인터가 손보다 늦게 따라온다)
+        (b, a) = SmoothSim.Run(3);
+        Check(a.LateAvg < b.LateAvg + 5, $"smooth: occasional hiccups on a steady network are left alone {b} {a}");
+
         // 순서: 버튼은 앞선 이동 뒤에, 돌아갈 때는 기다리지 않고 모두 넘긴다
         var got = new List<Msg>();
         var woke = 0;
         var s = new Smoother(got.Add, () => woke++);
         s.Push(new Enter(1, 1), 0);
+        // 고르지 않은 네트워크로 보일 만큼 먼저 몰려 닿게 한다
+        for (int k = 0; k < Smoother.Often; k++) { var t0 = 0.1 + k * 0.05; s.Push(new MouseMove(0, 0), t0); for (int j = 0; j < 3; j++) s.Push(new MouseMove(0, 0), t0 + 0.030); }
+        s.Pump(0.9); got.Clear(); got.Add(new Enter(1, 1)); woke = 0;
         s.Push(new MouseMove(1, 0), 1.000);
         Check(got.Count == 2 && woke == 0, "smooth: first move goes straight through");
         // 40ms 끊겼다가 여섯 개가 한꺼번에 닿음
         for (ushort i = 2; i <= 7; i++) s.Push(new MouseMove(i, 0), 1.040);
         s.Push(new Button(1, true), 1.040);
-        Check(got.Count == 4 && woke == 1, $"smooth: burst is held {got.Count} {woke}");
+        Check(got.Count is 3 or 4 && woke == 1, $"smooth: burst is held {got.Count} {woke}");
         var next = s.Pump(1.040);
         Check(next is > 1.040 and < 1.060, $"smooth: next wake {next}");
-        s.Pump(1.050);
-        Check(got.Count is > 4 and < 9 && !got.OfType<Button>().Any(), $"smooth: spread out {got.Count}");
+        s.Pump(1.065);
+        Check(got.Count is > 3 and < 9 && !got.OfType<Button>().Any(), $"smooth: spread out {got.Count}");
         s.Pump(1.100);
         Check(got.Count == 9 && got[^1] is Button && got.OfType<MouseMove>().Select(m => (int)m.X).SequenceEqual(Enumerable.Range(1, 7)), "smooth: all delivered in order, button last");
         for (ushort i = 8; i <= 12; i++) s.Push(new MouseMove(i, 0), 1.150);

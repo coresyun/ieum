@@ -4,8 +4,8 @@ import Foundation
 /// 맥 포인터를 붙잡고 놓는 일. 실제 구현은 app 쪽에 있다.
 protocol CursorControl: AnyObject {
     func hold()
-    /// 붙잡은 동안 마우스가 움직일 때마다 부른다. 맥이 포인터를 가져가 더는 붙잡아 둘 수 없으면(미션 컨트롤 등) true.
-    func keep(_ p: CGPoint) -> Bool
+    /// 붙잡은 동안 마우스가 움직일 때마다 부른다.
+    func keep(_ p: CGPoint)
     /// 놓는다. p가 있으면 그 자리로 옮긴다.
     func release(at p: CGPoint?)
 }
@@ -203,11 +203,7 @@ final class Switcher {
     private func move(_ e: CGEvent, dragging: Bool) -> Bool {
         let dx = Double(e.getIntegerValueField(.mouseEventDeltaX)), dy = Double(e.getIntegerValueField(.mouseEventDeltaY))
         if state.remote {
-            if cursor.keep(e.location), marking == nil {
-                // 맥이 화면을 차지했다(미션 컨트롤 등). 윈도우를 쓰는 채로 두면 맥 포인터가 같이 움직이므로 맥으로 돌아온다
-                Log.write("포인터", "맥이 포인터를 가져가 맥으로 돌아옴")
-                leave(at: nil); return true
-            }
+            cursor.keep(e.location)
             let r = state.move(dx: dx, dy: dy)
             r.msgs.forEach(send)
             if marking != nil { return false }
