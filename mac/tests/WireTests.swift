@@ -40,6 +40,13 @@ func wireTests() {
     check(bad.add(flags: Picture.last, Data([1, 2, 3])) == nil, "a last part without a first is dropped")
     check(bad.add(flags: Picture.first | Picture.last, Data(repeating: 7, count: 40)) == nil, "garbage is not a picture")
     check(Picture.pack(width: 3, height: 3, bgra: Data(count: 5)) == nil, "wrong size is not packed")
+    // 상대가 보낸 크기 값이 터무니없어도 죽지 않고 버린다. 적힌 크기보다 크게 풀리는 것도 버린다
+    var huge = Picture.Joiner()
+    check(huge.add(flags: Picture.first | Picture.last, Data(repeating: 0xFF, count: 8) + Data([1, 2, 3])) == nil, "absurd width and height are refused")
+    let bomb = (try? (Data(count: 4_000_000) as NSData).compressed(using: .zlib) as Data) ?? Data()
+    var lying = Picture.Joiner()
+    check(!bomb.isEmpty && lying.add(flags: Picture.first | Picture.last, Data([1, 0, 0, 0, 1, 0, 0, 0]) + bomb) == nil, "a picture that unpacks larger than it says is refused")
+    check(Picture.inflate(bomb, exactly: 4_000_000)?.count == 4_000_000 && Picture.inflate(bomb, exactly: 3_999_999) == nil, "unpacking stops at the stated size")
     throwsError("part too long") { _ = try Msg.decode(Data([0x4F, 1]) + Data(count: Picture.chunk + 1)) }
     throwsError("empty") { _ = try Msg.decode(Data()) }
     throwsError("unknown type") { _ = try Msg.decode(Data([0x7F])) }
