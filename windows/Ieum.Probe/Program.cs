@@ -7,5 +7,6 @@ switch (args.FirstOrDefault())
     case "peer": return PeerCommand.Peer(args);
     case "discover": return PeerCommand.Discover(args);
     case "ui": return UiCommand.Run(args);
+    case "smooth": return SmoothSim.Print();
     default: Console.Error.WriteLine("쓰는 법: selftest | peer | discover | ui"); return 2;
 }

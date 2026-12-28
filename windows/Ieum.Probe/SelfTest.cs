@@ -24,6 +24,7 @@ static partial class SelfTest
         LogTests();
         WireTests();
         InputTests();
+        SmoothTests();
         ClipTests();
         FileTests();
         UiTests();
