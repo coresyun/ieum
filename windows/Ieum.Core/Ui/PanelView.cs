@@ -6,11 +6,13 @@ public sealed class PanelView(Guide guide, float scale, float windowsAspect, boo
     /// <summary>창 폭, 화면 가장자리와의 간격, 그림자가 놓일 왼쪽·위 여백, 가장 긴 화면의 높이.</summary>
     public const float Width = 348, Gap = 12, Room = 28, MaxHeight = 520;
     const float Pad = 24, Inner = Width - Pad * 2;
-    const uint Ink = 0x1D1D1F, Gray = 0x6E6E73, Blue = 0x0071E3, Soft = 0xF5F5F7, Press = 0xE8E8ED, White = 0xFFFFFF, Line = 0xD2D2D7;
+    const uint Ink = 0x1D1D1F, Gray = 0x6E6E73, Blue = 0x0969E8, Soft = 0xF5F5F7, Press = 0xE8E8ED, White = 0xFFFFFF, Line = 0xD2D2D7;
+    /// <summary>둥근 모서리: 창 → 그 안의 상자·단추 → 작은 조각. 안으로 갈수록 줄어든다.</summary>
+    const float RPanel = 14, RBlock = 8, RChip = 4;
 
     public static (int W, int H) PixelSize(float scale) => ((int)MathF.Ceiling((Width + Gap + Room) * scale), (int)MathF.Ceiling((MaxHeight + Gap + Room) * scale));
 
-    Spring open = new(0, .32f), height = new(0, .36f), toggle = new(guide.Auto ? 1 : 0, .28f), press = new(0, .18f), reply = new(0, .3f);
+    Spring open = new(0, .32f), pop = new(0, .22f), height = new(0, .36f), toggle = new(guide.Auto ? 1 : 0, .28f), press = new(0, .18f), reply = new(0, .3f);
     Page page;
     Spring[] lit = [];
     /// <summary>상태판에 보여 줄 모니터 배치.</summary>
@@ -20,8 +22,9 @@ public sealed class PanelView(Guide guide, float scale, float windowsAspect, boo
     uint[]? shot;                                // 화면이 바뀌는 순간의 모습
     double since, lead, now = -1, linkedAt, foundAt;
     bool connected, found;
-    readonly List<(float X, float Y, float W, float H, Act Act)> hits = [];
+    readonly List<(float X, float Y, float W, float H, Act Act)> hits = [], tops = [];      // tops는 열린 메뉴의 줄. 열려 있는 동안에는 이것만 눌린다
     Act hover, down;
+    bool menu;
     float mx = -1, my = -1;
 
     /// <summary>화면에 무언가 남아 있음(닫히는 중 포함).</summary>
@@ -40,18 +43,19 @@ public sealed class PanelView(Guide guide, float scale, float windowsAspect, boo
             if (connected != guide.Connected) { connected = guide.Connected; linkedAt = t; }
             toggle.Jump(guide.Auto ? 1 : 0); reply.Jump(0);
             if (open.Value <= .01f) height.Jump(0);
-            down = hover = Act.None;
+            down = hover = Act.None; menu = false; pop.Jump(0);
         }
         if (connected != guide.Connected) { connected = guide.Connected; linkedAt = t; }
         if (found != guide.Found) { found = guide.Found; foundAt = t; }
         open.Target = guide.Page == Page.None ? 0 : 1;
         toggle.Target = guide.Auto ? 1 : 0;
         press.Target = down != Act.None && down == hover ? 1 : 0;
+        pop.Target = menu ? 1 : 0;
         reply.Target = guide.Confirmed ? 1 : 0;
         height.Target = Draw(null, page, 0);
         if (height.Value == 0) height.Jump(height.Target);
-        if (still) { open.Jump(open.Target); height.Jump(height.Target); toggle.Jump(toggle.Target); press.Jump(press.Target); reply.Jump(reply.Target); }
-        else { open.Step(dt); height.Step(dt); toggle.Step(dt); press.Step(dt); reply.Step(dt); }
+        if (still) { open.Jump(open.Target); height.Jump(height.Target); toggle.Jump(toggle.Target); press.Jump(press.Target); reply.Jump(reply.Target); pop.Jump(pop.Target); }
+        else { open.Step(dt); height.Step(dt); toggle.Step(dt); press.Step(dt); reply.Step(dt); pop.Step(dt); }
 
         // 마우스가 있는 모니터의 파란 표시는 스르륵 옮겨 간다
         var boxes = Board?.Boxes ?? [];
@@ -65,14 +69,14 @@ public sealed class PanelView(Guide guide, float scale, float windowsAspect, boo
         }
 
         c.Clear();
-        hits.Clear();
-        if (open.Value <= .001f && open.Target == 0) { open.Jump(0); page = Page.None; shot = null; return false; }
+        hits.Clear(); tops.Clear();
+        if (open.Value <= .001f && open.Target == 0) { open.Jump(0); page = Page.None; shot = null; menu = false; pop.Jump(0); return false; }
         var h = height.Value;
         c.Scale = scale; c.X = Room * scale; c.Y = MathF.Round((MaxHeight + Room) * scale) - h * scale;
         c.ScaleAt(Width - 40, h + 6, .92f + .08f * open.Value);
-        c.Shadow(0, 8, Width, h, 22, 26, .22f, 8);
-        c.Fill(Shape.Round(-.5f, -.5f, Width + 1, h + 1, 22), 0x000000, .10f);
-        c.Fill(Shape.Round(0, 0, Width, h, 22), White);
+        c.Shadow(0, 8, Width, h, RPanel, 26, .22f, 8);
+        c.Fill(Shape.Round(-.5f, -.5f, Width + 1, h + 1, RPanel + .5f), 0x000000, .10f);
+        c.Fill(Shape.Round(0, 0, Width, h, RPanel), White);
         c.ClipTo(0, 0, Width, h);
 
         // 페이드 스루: 앞 화면이 먼저 사라지고 새 화면이 차례로 올라온다
@@ -85,7 +89,7 @@ public sealed class PanelView(Guide guide, float scale, float windowsAspect, boo
         }
         c.Dim(open.Value * 1.4f);
 
-        return !still && (moving || shot is not null || age < Busy() || !open.Settled || !height.Settled || !toggle.Settled || !press.Settled || !reply.Settled
+        return !still && (moving || shot is not null || age < Busy() || !open.Settled || !height.Settled || !toggle.Settled || !press.Settled || !reply.Settled || !pop.Settled
             || t - linkedAt < 1 || t - foundAt < 1 || Spinning);
     }
 
@@ -110,14 +114,23 @@ public sealed class PanelView(Guide guide, float scale, float windowsAspect, boo
     {
         // 숫자 확인은 창이 뜨는 순간 실수로 눌리지 않게 잠깐 기다린다
         if (page != guide.Page || (page == Page.Code && now - since < .5)) return Act.None;
-        foreach (var r in hits) if (x >= r.X && x < r.X + r.W && y >= r.Y && y < r.Y + r.H) return r.Act;
-        return Act.None;
+        foreach (var r in menu ? tops : hits) if (x >= r.X && x < r.X + r.W && y >= r.Y && y < r.Y + r.H) return r.Act;
+        return menu ? Act.Shut : Act.None;
     }
     public void MouseMove(int px, int py) { (mx, my) = Local(px, py); hover = HitAt(mx, my); guide.Hover = true; }
     public void MouseLeave() { hover = Act.None; mx = my = -1; guide.Hover = false; }
     public void MouseDown(int px, int py) { MouseMove(px, py); down = hover; }
     /// <summary>누른 곳에서 뗐을 때만 그 동작을 돌려준다.</summary>
-    public Act MouseUp(int px, int py) { MouseMove(px, py); var a = down == hover ? down : Act.None; down = Act.None; return a; }
+    public Act MouseUp(int px, int py)
+    {
+        MouseMove(px, py);
+        var a = down == hover ? down : Act.None; down = Act.None;
+        if (a == Act.More) { menu = true; hover = Act.None; return Act.None; }
+        if (menu && a != Act.None) { menu = false; hover = Act.None; }           // 메뉴에서 고르거나 바깥을 누르면 닫힌다
+        return a == Act.Shut ? Act.None : a;
+    }
+    /// <summary>창 안의 자리(x, y)가 그림의 어느 픽셀인지. 시험에서 누를 곳을 찾을 때 쓴다.</summary>
+    public (int X, int Y) Pixel(float x, float y) => ((int)((x + Room) * scale), (int)((y + MaxHeight + Room - height.Target) * scale));
 
     string Side => Edge switch { 1 => "왼쪽", 3 => "위쪽", 4 => "아래쪽", _ => "오른쪽" };
 
@@ -177,7 +190,7 @@ public sealed class PanelView(Guide guide, float scale, float windowsAspect, boo
                 if (c is null) return 76;
                 using (Rise(c, t, 0))
                 {
-                    c.Fill(Shape.Round(18, 18, 40, 40, 11), Ink);
+                    c.Fill(Shape.Round(18, 18, 40, 40, RBlock), Ink);
                     c.Icon("swap", 38, 38, 21, White);
                     var on = guide.Connected ? Ease.Out(now, linkedAt, linkedAt + .25) : 0;
                     if (still) on = guide.Connected ? 1 : 0;
@@ -188,11 +201,34 @@ public sealed class PanelView(Guide guide, float scale, float windowsAspect, boo
                 }
                 return 0;
 
+            case Page.Address:
+                if (c is null) return 116 + 52 + 20 + 48 + Pad;
+                Head(c, t, "맥 주소를 입력해 주세요", "맥의 이음 화면에서 점 세 개 단추를", "누르면 ‘이 맥의 주소’가 보여요.");
+                CloseButton(c, t);
+                using (Rise(c, t, 2))
+                {
+                    c.Fill(Shape.Round(Pad, 116, Inner, 52, RBlock), Blue);
+                    c.Fill(Shape.Round(Pad + 1.5f, 117.5f, Inner - 3, 49, RBlock - 1.5f), White);
+                    var typed = guide.Address;
+                    if (typed.Length == 0) c.TextMiddle("예: 192.168.0.10", Pad + 22, 142, 17, Weight.Medium, 0xA1A1A6);
+                    else c.TextMiddle(typed, Pad + 16, 142, 20, Weight.SemiBold, Ink);
+                    c.Fill(Shape.Round(Pad + 16 + (typed.Length == 0 ? 0 : Art.Width(typed, 20, Weight.SemiBold) + 2), 130, 2, 24, 1), Blue);      // 글자가 들어갈 자리
+                }
+                using (Rise(c, t, 3))
+                {
+                    const float w = (Inner - 8) / 2;
+                    Button(c, Pad, 188, w, "취소", Act.Close, false);
+                    using var _ = c.Save();
+                    if (!guide.AddressOk) c.Alpha *= .35f;
+                    Button(c, Pad + w + 8, 188, w, "연결", Act.Connect, true, guide.AddressOk);
+                }
+                return 0;
+
             case Page.NotFound:
-                if (c is null) return 116 + 112 + 20 + 48 + Pad;
+                if (c is null) return 116 + 112 + 20 + 48 + 8 + 34 + 10;
                 Head(c, t, guide.Replacing ? "새 맥을 찾지 못했어요" : "맥을 찾지 못했어요", "두 가지를 확인해 주세요.", "찾으면 저절로 이어져요.");
                 CloseButton(c, t);
-                using (Rise(c, t, 2)) c.Fill(Shape.Round(Pad, 116, Inner, 112, 16), Soft);
+                using (Rise(c, t, 2)) c.Fill(Shape.Round(Pad, 116, Inner, 112, RBlock), Soft);
                 using (Rise(c, t, 2)) { c.Icon("laptop", Pad + 28, 144, 24, Ink); c.TextMiddle("맥에 이음이 켜져 있나요?", Pad + 54, 144, 15, Weight.Medium, Ink); }
                 using (Rise(c, t, 3)) { c.Icon("wifi", Pad + 28, 200, 22, Ink); c.TextMiddle("맥과 같은 공유기를 쓰고 있나요?", Pad + 54, 200, 15, Weight.Medium, Ink); }
                 using (Rise(c, t, 4))
@@ -200,49 +236,179 @@ public sealed class PanelView(Guide guide, float scale, float windowsAspect, boo
                     const float w = (Inner - 8) / 2;
                     Button(c, Pad, 248, w, "기록 보기", Act.Logs, false);
                     Button(c, Pad + w + 8, 248, w, "다시 찾기", Act.Retry, true);
+                    // 맥이 다른 공유기에 있으면 찾는 신호가 닿지 않는다
+                    Hit(Pad, 304, Inner, 34, Act.Address);
+                    if (hover == Act.Address) c.Fill(Shape.Round(Pad, 304, Inner, 34, RBlock), down == Act.Address ? Press : Soft);
+                    c.TextCenter("맥 주소로 직접 연결", Width / 2, 321, 14, Weight.Medium, Blue);
                 }
                 return 0;
 
-            case Page.Status:
-                var map = Board is null ? 0 : BoardHeight + 8;
-                if (c is null) return 88 + map + 52 * 4 + 10;
-                using (Rise(c, t, 0))
-                {
-                    c.Fill(Shape.Oval(Pad + 5, 35, 5), guide.Connected ? Blue : Line);
-                    c.TextMiddle(guide.Connected ? "맥과 연결됐어요" : guide.NeedsPairing ? "아직 연결한 맥이 없어요" : "맥을 찾고 있어요", Pad + 19, 35, 18, Weight.Bold, Ink);
-                    c.TextMiddle(guide.Connected ? Edge == 0 ? "맥에서 Control+Option+W로 넘어와요" : $"맥 {Side} 끝으로 밀거나 Control+Option+W" : guide.NeedsPairing ? "아래 ‘맥 연결하기’를 눌러 시작하세요" : "맥에서 이음을 켜면 저절로 이어져요", Pad, 62, 13.5f, Weight.Medium, Gray);
-                }
-                if (map > 0) using (Rise(c, t, 1)) BoardArt(c, Pad, 86, Inner);
-                using (Rise(c, t, 2)) AutoRow(c, Pad, 88 + map, 10);
-                using (Rise(c, t, 3)) Row(c, 140 + map, guide.NeedsPairing ? "맥 연결하기" : "맥 바꾸기", Act.Replace, true);
-                using (Rise(c, t, 4)) Row(c, 192 + map, "기록 보기", Act.Logs, true);
-                using (Rise(c, t, 5)) Row(c, 244 + map, "이음 끄기", Act.Quit, false);
-                return 0;
+            case Page.Status: return Status(c, t);
         }
         return 76;
+    }
+
+    // ── 상태판 ─────────────────────────────
+
+    const float SP = 16, SI = Width - SP * 2;
+    const uint Text = 0x161E2A, Muted = 0x59687A, Sub = 0x778595, Tint = 0xF3F6F9, Hair = 0xE6EBF1, Green = 0x0CA572, Slate = 0x324457;
+
+    /// <summary>지금 윈도우에 입력되고 있음.</summary>
+    bool Here => Board is { } b && b.Boxes.Skip(b.Hosts).Any(x => x.On);
+
+    /// <summary>아이콘을 눌렀을 때의 화면: 연결 상태와 지금 입력되는 곳, 모니터 그림, 넘어오는 방법, 설정.</summary>
+    float Status(Canvas? c, double t)
+    {
+        var swap = !guide.NeedsPairing;
+        float map = Board is null ? 84 : 84 + BoardHeight + 10, edge = map + 44 + 8, change = edge + 40, line = change + (swap ? 40 : 0) + 4, auto = line + 5;
+        if (c is null) return auto + 40 + 6;
+        using (Rise(c, t, 0))
+        {
+            c.Fill(Shape.Oval(SP + 6, 26, 4), guide.Connected ? Green : Sub);
+            c.TextMiddle(guide.Connected ? "맥 연결됨" : guide.NeedsPairing ? "연결한 맥 없음" : "연결 끊김", SP + 16, 26, 13.5f, Weight.Medium, Muted);
+            c.TextMiddle(guide.Connected ? Here ? "윈도우에서 입력 중" : "맥에서 입력 중" : guide.NeedsPairing ? "맥을 연결해 주세요" : "맥을 찾는 중", SP + 2, 55, 22, Weight.Bold, Text);
+            const float mx = Width - SP - 15, my = 30;
+            Hit(mx - 17, my - 17, 34, 34, Act.More);
+            c.Fill(Shape.Oval(mx, my, 15), hover == Act.More || menu ? Hair : Tint);
+            c.Icon("more", mx, my, 16, hover == Act.More ? Blue : Muted);
+        }
+        if (Board is not null) using (Rise(c, t, 1)) BoardArt(c, SP, 84, SI);
+
+        // 넘어오는 방법. 연결 전에는 지금 할 일을 같은 자리에 둔다
+        using (Rise(c, t, 2))
+        {
+            float y = map, cy = map + 22;
+            if (!guide.Connected && guide.NeedsPairing)
+            {
+                Hit(SP, y, SI, 44, Act.Replace);
+                using var _ = c.Save();
+                if (down == Act.Replace) c.ScaleAt(Width / 2, cy, 1 - .02f * press.Value);
+                c.Fill(Shape.Round(SP, y, SI, 44, RBlock), hover == Act.Replace ? 0x075CCCu : Blue);
+                c.TextMiddle("맥 연결하기", SP + 14, cy, 15, Weight.SemiBold, White);
+                c.Icon("right", SP + SI - 18, cy, 13, White);
+            }
+            else
+            {
+                c.Fill(Shape.Round(SP, y, SI, 44, RBlock), Tint);
+                c.Icon(guide.Connected ? "keyboard" : "laptop", SP + 23, cy, 20, Muted);
+                if (!guide.Connected) c.TextMiddle("맥에서 이음을 켜면 저절로 이어져요", SP + 43, cy, 14, Weight.Medium, Muted);
+                else
+                {
+                    c.TextMiddle("맥에서 화면 전환", SP + 43, cy, 15, Weight.SemiBold, Slate);
+                    for (int i = 0; i < 3; i++)
+                    {
+                        float kx = SP + SI - 11 - 22 * 3 - 3 * 2 + i * 25, ky = cy - 11;
+                        c.Fill(Shape.Round(kx, ky, 22, 22, RChip), 0xD3DBE5);
+                        c.Fill(Shape.Round(kx + 1, ky + 1, 20, 20, RChip - 1), White);
+                        if (i == 2) c.TextCenter("W", kx + 11, cy, 12.5f, Weight.SemiBold, Slate);
+                        else c.Icon(i == 0 ? "control" : "option", kx + 11, cy, 13, Slate);
+                    }
+                }
+            }
+        }
+
+        using (Rise(c, t, 3))
+        {
+            var side = Edge switch { 1 => "왼쪽", 2 => "오른쪽", 3 => "위", 4 => "아래", _ => "끔" };
+            StatusRow(c, edge, "edge", "맥 화면에서 넘기기", Act.None, Edge switch { 4 => 1, 1 => 2, 3 => 3, _ => 0 }, Edge == 0);
+            c.TextMiddle(side, SP + SI - 2 - Art.Width(side, 14, Weight.Medium), edge + 20, 14, Weight.Medium, Edge == 0 ? Sub : Blue);
+            if (swap)
+            {
+                StatusRow(c, change, "replace", "맥 바꾸기", Act.Replace);
+                c.Icon("right", SP + SI - 7, change + 20, 12, Sub);
+            }
+        }
+        using (Rise(c, t, 4))
+        {
+            c.Fill(Shape.Round(SP + 2, line, SI - 4, 1, 0), Hair);
+            if (guide.CanAuto) StatusRow(c, auto, "power", "윈도우 시작 시 자동 실행", Act.Auto);
+            else
+            {
+                c.Icon("power", SP + 13, auto + 20, 19, Sub);
+                c.TextMiddle("윈도우 시작 시 자동 실행", SP + 33, auto + 12, 14.5f, Weight.Medium, Sub);
+                c.TextMiddle("압축을 푼 뒤 켤 수 있어요", SP + 33, auto + 30, 12, Weight.Medium, Sub);
+            }
+            float k = Math.Clamp(toggle.Value, 0, 1), tx = SP + SI - 1 - 39, ty = auto + 8;
+            using var _ = c.Save();
+            if (!guide.CanAuto) c.Alpha *= .45f;
+            c.Fill(Shape.Round(tx, ty, 39, 24, 12), 0xCDD4DC);
+            c.Fill(Shape.Round(tx, ty, 39, 24, 12), Blue, k);
+            var wide = down == Act.Auto ? 3 * press.Value : 0;       // 누르는 동안 손잡이가 살짝 늘어난다
+            c.Fill(Shape.Round(tx + 2 + (15 - wide) * toggle.Value, ty + 2, 20 + wide, 20, 10), White);
+        }
+        MoreMenu(c);
+        return 0;
+    }
+
+    /// <summary>아이콘 + 이름 한 줄. act가 있으면 누를 수 있고, 올리면 바탕이 깔린다.</summary>
+    void StatusRow(Canvas c, float y, string icon, string label, Act act, int turn = 0, bool dim = false)
+    {
+        if (act != Act.None)
+        {
+            Hit(SP - 8, y, SI + 16, 40, act);
+            if (hover == act) c.Fill(Shape.Round(SP - 8, y, SI + 16, 40, RBlock), down == act ? Hair : Tint);
+        }
+        c.Icon(icon, SP + 13, y + 20, 19, dim ? Sub : Muted, turn);
+        c.TextMiddle(label, SP + 33, y + 20, 14.5f, Weight.Medium, Text);
+    }
+
+    /// <summary>점 세 개 단추 아래에 뜨는 메뉴.</summary>
+    void MoreMenu(Canvas c)
+    {
+        var k = Math.Clamp(pop.Value, 0, 1);
+        if (k <= .01f) return;
+        const float w = 184, row = 36, x = Width - SP - w, y = 50, h = 5 + row * 2 + 9 + row + 5;
+        using var _ = c.Fade(k);
+        c.ScaleAt(Width - SP - 15, y, .95f + .05f * k);
+        for (int i = 6; i >= 1; i--) c.Fill(Shape.Round(x - i, y - i + 3, w + i * 2, h + i * 2, RBlock + i), 0x0B1F3A, .028f);      // 옅은 그림자
+        c.Fill(Shape.Round(x - .5f, y - .5f, w + 1, h + 1, RBlock + .5f), 0x0B1F3A, .12f);
+        c.Fill(Shape.Round(x, y, w, h, RBlock), White);
+        Item(y + 5, "laptop", "맥 주소로 직접 연결", Act.Address);
+        Item(y + 5 + row, "folder", "기록 보기", Act.Logs);
+        c.Fill(Shape.Round(x + 10, y + 5 + row * 2 + 4, w - 20, 1, 0), Hair);
+        Item(y + 5 + row * 2 + 9, "power", "이음 끄기", Act.Quit);
+
+        void Item(float top, string icon, string label, Act act)
+        {
+            if (menu) tops.Add((x + 5, top, w - 10, row, act));
+            if (hover == act) c.Fill(Shape.Round(x + 5, top, w - 10, row, RChip), down == act ? Hair : Tint);
+            c.Icon(icon, x + 22, top + row / 2, 18, Muted);
+            c.TextMiddle(label, x + 40, top + row / 2, 14, Weight.Medium, Text);
+        }
     }
 
     // ── 모니터 배치 ─────────────────────────────
 
     const float BoardPad = 14, BoardMax = 170;
-    float BoardScale => (float)Math.Min((Inner - BoardPad * 2) / Board!.W, BoardMax / Board.H);
+    float BoardScale => (float)Math.Min((SI - BoardPad * 2) / Board!.W, BoardMax / Board.H);
     float BoardHeight => (float)Board!.H * BoardScale + BoardPad * 2;
+    readonly Dictionary<(float, float), Shape> dots = [];
 
+    /// <summary>점무늬 바탕 위의 모니터들. 지금 입력되는 모니터는 파랗게 채우고 포인터를 그린다.</summary>
     void BoardArt(Canvas c, float x, float y, float w)
     {
         float k = BoardScale, h = BoardHeight, ox = x + (w - (float)Board!.W * k) / 2, oy = y + BoardPad;
-        c.Fill(Shape.Round(x, y, w, h, 14), Soft);
+        c.Fill(Shape.Round(x, y, w, h, RBlock), 0xF1F5FB);
+        if (!dots.TryGetValue((w, h), out var grid))
+        {
+            grid = new Shape();
+            const float r = .95f, q = r * .5523f;
+            for (float dy = 6; dy < h - 3; dy += 12) for (float dx = 6; dx < w - 3; dx += 12)
+                grid.Move(dx - r, dy).Curve(dx - r, dy - q, dx - q, dy - r, dx, dy - r).Curve(dx + q, dy - r, dx + r, dy - q, dx + r, dy)
+                    .Curve(dx + r, dy + q, dx + q, dy + r, dx, dy + r).Curve(dx - q, dy + r, dx - r, dy + q, dx - r, dy);
+            dots.Clear(); dots[(w, h)] = grid;
+        }
+        c.Fill(grid, 0xCBD9EB, 1, 1, x, y);
         for (int i = 0; i < Board.Boxes.Length; i++)
         {
             var b = Board.Boxes[i];
-            float bx = ox + (float)b.X * k, by = oy + (float)b.Y * k, bw = Math.Max(4, (float)b.W * k - 2), bh = Math.Max(4, (float)b.H * k - 2), r = Math.Min(6, bh / 3), on = i < lit.Length ? Math.Clamp(lit[i].Value, 0, 1) : 0;
+            float bx = ox + (float)b.X * k, by = oy + (float)b.Y * k, bw = Math.Max(4, (float)b.W * k - 2), bh = Math.Max(4, (float)b.H * k - 2), r = Math.Min(RChip, bh / 3), on = i < lit.Length ? Math.Clamp(lit[i].Value, 0, 1) : 0;
             if (b.Linked)
             {
-                c.Fill(Shape.Round(bx, by, bw, bh, r), 0xC7C7CC);
+                c.Fill(Shape.Round(bx, by, bw, bh, r), 0xBECBDB);
+                c.Fill(Shape.Round(bx + 1, by + 1, bw - 2, bh - 2, Math.Max(1, r - 1)), White);
                 c.Fill(Shape.Round(bx, by, bw, bh, r), Blue, on);
-                var line = 1.5f + .5f * on;
-                c.Fill(Shape.Round(bx + line, by + line, bw - line * 2, bh - line * 2, Math.Max(1, r - line)), White);
-                c.Fill(Shape.Round(bx + line, by + line, bw - line * 2, bh - line * 2, Math.Max(1, r - line)), 0xEAF3FD, on);
+                if (on > 0 && bw >= 44 && bh >= 40) { var ps = Math.Min(17, bw * .16f); c.Icon("pointer", bx + bw * .946f - ps * .66f, by + bh * .91f - ps, ps, White, on); }
             }
             else Dashes(c, bx, by, bw, bh, r);
             if (bh < 18 || bw < 24) continue;
@@ -251,12 +417,15 @@ public sealed class PanelView(Guide guide, float scale, float windowsAspect, boo
             while (ns > 10 && Art.Width(name, ns, Weight.SemiBold) > bw - 6) ns -= .5f;
             name = Fit(name, ns, bw - 6);
             var size = b.Size;
-            float s = 11;
+            float s = 10.5f;
             while (s > 8.5f && Art.Width(size, s, Weight.Medium) > bw - 6) s -= .5f;
             var two = size.Length > 0 && bh >= 36 && Art.Width(size, s, Weight.Medium) <= bw - 6;
             float cx = bx + bw / 2, cy = by + bh / 2 + (b.Linked ? .5f : 0);      // 실제 글자 모양으로 재서 맞춤("연결 안 됨"은 받침이 있어 그대로)
-            c.TextCenter(name, cx, two ? cy - 8.5f : cy, ns, Weight.SemiBold, b.Linked ? Ink : 0x8A8A8Fu);
-            if (two) c.TextCenter(size, cx, cy + 8.5f, s, Weight.Medium, Gray);
+            c.TextCenter(name, cx, two ? cy - 8 : cy, ns, Weight.SemiBold, b.Linked ? 0x43556Au : Sub, 1 - on);
+            if (on > 0) c.TextCenter(name, cx, two ? cy - 8 : cy, ns, Weight.SemiBold, White, on);
+            if (!two) continue;
+            c.TextCenter(size, cx, cy + 8, s, Weight.Medium, b.Linked ? 0x68788Du : Sub, 1 - on);
+            if (on > 0) c.TextCenter(size, cx, cy + 8, s, Weight.Medium, White, on * .92f);
         }
     }
 
@@ -302,7 +471,7 @@ public sealed class PanelView(Guide guide, float scale, float windowsAspect, boo
                 }
                 at += len;
             }
-            if (dash.Count > 1) c.Stroke(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(dash), 1.4f, 0xB0B0B6);
+            if (dash.Count > 1) c.Stroke(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(dash), 1.4f, 0xAEBACA);
         }
         static float Far((float X, float Y) a, (float X, float Y) b) => MathF.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
     }
@@ -339,26 +508,18 @@ public sealed class PanelView(Guide guide, float scale, float windowsAspect, boo
         using var _ = c.Save();
         if (live && down == act) c.ScaleAt(x + w / 2, y + h / 2, 1 - .035f * press.Value);
         var lit = live && hover == act;
-        c.Fill(Shape.Round(x, y, w, h, 14), main ? lit ? 0x3A3A3Cu : Ink : lit ? Press : Soft);
+        c.Fill(Shape.Round(x, y, w, h, RBlock), main ? lit ? 0x3A3A3Cu : Ink : lit ? Press : Soft);
         c.TextCenter(label, x + w / 2, y + h / 2, 16, Weight.SemiBold, main ? White : Ink);
-    }
-
-    void Row(Canvas c, float y, string label, Act act, bool arrow)
-    {
-        Hit(Pad - 12, y, Inner + 24, 52, act);
-        if (hover == act) c.Fill(Shape.Round(Pad - 12, y + 3, Inner + 24, 46, 12), down == act ? Press : Soft);
-        c.TextMiddle(label, Pad, y + 26, 15.5f, Weight.Medium, Ink);
-        if (arrow) c.Icon("right", Width - Pad - 6, y + 26, 13, 0xA1A1A6);
     }
 
     /// <summary>스위치 줄. bleed는 마우스를 올렸을 때 색이 좌우로 넘치는 폭.</summary>
     void AutoRow(Canvas c, float x, float y, float bleed)
     {
         if (guide.CanAuto) Hit(x - bleed, y, Inner + bleed * 2, 52, Act.Auto);
-        if (guide.CanAuto) c.TextMiddle("윈도우를 켜면 이음도 켜기", x, y + 26, 15.5f, Weight.Medium, Ink);
+        if (guide.CanAuto) c.TextMiddle("윈도우 시작 시 자동 실행", x, y + 26, 15.5f, Weight.Medium, Ink);
         else
         {
-            c.TextMiddle("윈도우를 켜면 이음도 켜기", x, y + 17, 15.5f, Weight.Medium, 0xA1A1A6);
+            c.TextMiddle("윈도우 시작 시 자동 실행", x, y + 17, 15.5f, Weight.Medium, 0xA1A1A6);
             c.TextMiddle("압축을 푼 뒤 켤 수 있어요", x, y + 37, 13, Weight.Medium, Gray);
         }
         float k = toggle.Value, tx = x + Inner - 46, ty = y + 12;
@@ -432,8 +593,8 @@ public sealed class PanelView(Guide guide, float scale, float windowsAspect, boo
     /// <summary>맥 메뉴 막대에서 이음 아이콘을 누르고 "새 기기 연결…"을 고르는 모습.</summary>
     static void MacArt(Canvas c, float x, float y, float w, float h, double t)
     {
-        c.Fill(Shape.Round(x, y, w, h, 16), 0xE4E8EF);
-        c.Fill(Shape.Round(x, y, w, 26, 16, 0), 0xFBFBFD);
+        c.Fill(Shape.Round(x, y, w, h, RBlock), 0xE4E8EF);
+        c.Fill(Shape.Round(x, y, w, 26, RBlock, 0), 0xFBFBFD);
         using var clip = c.Save();
         c.ClipTo(x, y, w, h);
         float iconX = x + w - 112, bar = y + 13, out_ = 1 - Ease.At(t, 3.9, 4.15);
@@ -469,7 +630,7 @@ public sealed class PanelView(Guide guide, float scale, float windowsAspect, boo
     /// <summary>맥 끝에서 윈도우로 마우스가 넘어가는 모습. 윈도우는 놓은 쪽에, 실제 모니터 비율로 그린다.</summary>
     void CrossArt(Canvas c, float x, float y, float w, float h, double t)
     {
-        c.Fill(Shape.Round(x, y, w, h, 16), Soft);
+        c.Fill(Shape.Round(x, y, w, h, RBlock), Soft);
         var tall = Edge is 3 or 4;                        // 위아래로 놓였으면 두 화면을 작게 쌓는다
         float wh = tall ? 60 : windowsAspect < 1 ? 110 : 84, ww = Math.Clamp(wh * windowsAspect, 50, 134), mw = tall ? 96 : 134, mh = tall ? 60 : 86, gap = tall ? 10 : 12;
         float cx = x + w / 2, cy = y + h / 2, k = Ease.InOut(t, .3, 1.7), over, px, py;
@@ -508,8 +669,8 @@ public sealed class PanelView(Guide guide, float scale, float windowsAspect, boo
     static void WhereArt(Canvas c, float x, float y, float w, float h, double t)
     {
         const float bar = 42;
-        c.Fill(Shape.Round(x, y, w, h, 16), 0xE4E8EF);
-        c.Fill(Shape.Round(x, y + h - bar, w, bar, 0, 16), 0xFBFBFD);
+        c.Fill(Shape.Round(x, y, w, h, RBlock), 0xE4E8EF);
+        c.Fill(Shape.Round(x, y + h - bar, w, bar, 0, RBlock), 0xFBFBFD);
         using var clip = c.Save();
         c.ClipTo(x, y, w, h);
         float by = y + h - bar / 2, slot = x + w - 134, reset = Ease.At(t, 5, 5.3);

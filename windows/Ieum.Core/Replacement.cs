@@ -24,6 +24,9 @@ public sealed class Replacement
         };
     }
 
+    /// <summary>직접 넣은 맥 주소(Session.Manual).</summary>
+    public System.Net.IPAddress? Manual { set => side.Manual = value; }
+
     public void Start() { Log.Write("새 기기", "찾기 시작"); side.Start(); }
 
     /// <summary>그만 찾는다. 이미 갈아타는 중이면 아무것도 하지 않는다.</summary>

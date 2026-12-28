@@ -45,6 +45,8 @@ sealed class Tray
     public void ShowCopy(CopyState s) => Ui(() => { card.Set(s); Changed(); });
     double Now => watch.Elapsed.TotalSeconds;
     string SeenFile => Path.Combine(dataDir, "guide.txt");
+    /// <summary>직접 넣은 맥 주소를 적어 두는 곳.</summary>
+    string HostFile => Path.Combine(dataDir, "host.txt");
 
     public Tray(Identity id, Session session, PeerStore peers, string dataDir, int version, bool quiet)
     {
@@ -66,6 +68,11 @@ sealed class Tray
         guide = new Guide(session.NeedsPairing, File.Exists(SeenFile), quiet, Startup.On, Startup.Possible, Do);
         panel = new PanelWindow(guide, () => Now, a => { guide.Click(a, Now); Changed(); });
         card = new CardWindow(() => Now, () => CancelCopy?.Invoke());
+        try
+        {
+            if (File.Exists(HostFile) && System.Net.IPAddress.TryParse(File.ReadAllText(HostFile).Trim(), out var host)) { session.Manual = host; guide.Address = host.ToString(); }
+        }
+        catch (IOException) { }
         guide.Start(Now);
         Changed();
 
@@ -133,6 +140,14 @@ sealed class Tray
             case Ask.Seen: File.WriteAllText(SeenFile, "안내를 봄"); break;
             case Ask.AutoOn: Startup.Set(true); break;
             case Ask.AutoOff: Startup.Set(false); break;
+            case Ask.Host:
+                var typed = System.Net.IPAddress.Parse(guide.Address);
+                File.WriteAllText(HostFile, guide.Address);
+                Log.Write("주소", "직접 넣은 맥 주소로도 찾음");
+                session.Manual = typed;
+                if (replacement is { } now) now.Manual = typed;
+                session.RetryNow();
+                break;
             case Ask.StopReplace: replacement?.Cancel(); replacement = null; break;
             case Ask.StartReplace:
                 replacement?.Cancel();
@@ -142,6 +157,7 @@ sealed class Tray
                 r.PairCode += (code, answer) => Mine(() => AskCode(code, answer));
                 r.PairEnded += () => Mine(EndCode);
                 r.StateChanged += s => Mine(() => { guide.ReplaceLink(s, Now); if (s is Connected) replacement = null; Changed(); });
+                r.Manual = session.Manual;
                 r.Start();
                 break;
         }

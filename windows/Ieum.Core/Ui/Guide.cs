@@ -1,10 +1,11 @@
 namespace Ieum.Core.Ui;
 
-public enum Page { None, Pair, Code, Cross, Where, Toast, NotFound, Status }
+public enum Page { None, Pair, Code, Cross, Where, Toast, NotFound, Status, Address }
 /// <summary>창 안에서 누를 수 있는 것.</summary>
-public enum Act { None, Close, Next, Done, Yes, No, Retry, Logs, Replace, Quit, Auto }
+/// <remarks>More는 더 보기 메뉴를 여닫고 Shut은 열린 메뉴의 바깥을 누른 것. 둘 다 화면 안에서만 쓰고 앱에는 전하지 않는다.</remarks>
+public enum Act { None, Close, Next, Done, Yes, No, Retry, Logs, Replace, Quit, Auto, More, Shut, Address, Connect }
 /// <summary>창이 앱에 부탁하는 일.</summary>
-public enum Ask { Yes, No, Retry, Logs, StartReplace, StopReplace, Quit, AutoOn, AutoOff, Seen }
+public enum Ask { Yes, No, Retry, Logs, StartReplace, StopReplace, Quit, AutoOn, AutoOff, Seen, Host }
 
 /// <summary>언제 어떤 안내를 보여 줄지 정한다. 그리기·네트워크와 떨어져 있어 따로 시험할 수 있다. 시각은 초.</summary>
 public sealed class Guide(bool needsPairing, bool seen, bool quiet, bool auto, bool canAuto, Action<Ask> ask)
@@ -23,6 +24,18 @@ public sealed class Guide(bool needsPairing, bool seen, bool quiet, bool auto, b
     public bool Auto { get; private set; } = auto;
     public bool CanAuto => canAuto;
     public bool Hover;
+    /// <summary>직접 넣는 맥 주소(숫자와 점).</summary>
+    public string Address { get; set; } = "";
+    public bool AddressOk => Address.Count(c => c == '.') == 3 && System.Net.IPAddress.TryParse(Address, out var a) && a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork;
+
+    /// <summary>주소 칸에 한 글자. '\b'는 지우기.</summary>
+    public void Type(char c, double t)
+    {
+        now = t;
+        if (Page != Page.Address) return;
+        if (c == '\b') { if (Address.Length > 0) Address = Address[..^1]; }
+        else if ((char.IsAsciiDigit(c) || c == '.') && Address.Length < 15) Address += c;
+    }
     /// <summary>다음에 Tick을 불러야 하는 시각.</summary>
     public double? Due { get; private set; }
 
@@ -103,7 +116,7 @@ public sealed class Guide(bool needsPairing, bool seen, bool quiet, bool auto, b
     {
         now = t;
         if (Page is Page.Code or Page.Cross or Page.Where) return;
-        if (Page is Page.Status or Page.Pair or Page.NotFound) Hide();
+        if (Page is Page.Status or Page.Pair or Page.NotFound or Page.Address) Hide();
         else if (needsPairing) Go(Page.Pair, Found ? null : PairTime);
         else Go(Page.Status);
     }
@@ -133,6 +146,11 @@ public sealed class Guide(bool needsPairing, bool seen, bool quiet, bool auto, b
             case Act.Replace when needsPairing: Go(Page.Pair, Found ? null : PairTime); break;
             case Act.Replace: Replacing = true; Found = false; ask(Ask.StartReplace); Go(Page.Pair, PairTime); break;
             case Act.Quit: ask(Ask.Quit); break;
+            case Act.Address: Go(Page.Address); break;
+            case Act.Connect when Page == Page.Address && AddressOk:
+                ask(Ask.Host);
+                if (needsPairing || Replacing) Go(Page.Pair, PairTime); else Go(Page.Toast, SearchTime);
+                break;
             case Act.Auto:
                 if (!canAuto) break;
                 Auto = !Auto;

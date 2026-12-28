@@ -52,7 +52,9 @@ for (w, name) in ["Pretendard-Medium", "Pretendard-SemiBold", "Pretendard-Bold"]
 // 아이콘: 실제 모양의 가운데가 (0,0), 56칸이 1이 되게 옮긴다. 화살표 포인터만 끝점이 (0,0)
 let set = [("swap", "arrow_right_arrow_left"), ("wifi", "wifi"), ("speaker", "speaker_2_fill"), ("up", "chevron_up"),
            ("right", "chevron_right"), ("xmark", "xmark"), ("laptop", "device_laptop"), ("pointer", "cursor_rays"),
-           ("doc", "doc_text_fill"), ("check", "checkmark_alt_circle_fill"), ("warn", "exclamationmark_circle_fill")]
+           ("doc", "doc_text_fill"), ("check", "checkmark_alt_circle_fill"), ("warn", "exclamationmark_circle_fill"),
+           ("more", "ellipsis"), ("keyboard", "keyboard"), ("power", "power"), ("control", "control"), ("option", "option"),
+           ("replace", "arrow_2_squarepath"), ("edge", "arrow_right_to_line"), ("folder", "folder")]
 u8(set.count)
 for (name, file) in set {
     let svg = try! String(contentsOf: icons.appendingPathComponent(file + ".svg"), encoding: .utf8)

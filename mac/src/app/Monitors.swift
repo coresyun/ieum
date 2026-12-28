@@ -109,6 +109,8 @@ final class BoardView: NSView {
     private static let side: CGFloat = 14, pad: CGFloat = 14, tallest: CGFloat = 170
     /// 사용자가 끌어다 새 자리에 놓음.
     var onPlace: ((Place) -> Void)?
+    /// 그림 높이가 바뀌면 담고 있는 화면이 자리를 다시 잡는다.
+    var onResize: (() -> Void)?
     private(set) var board = Board(boxes: [], w: 1, h: 1)
     private(set) var place = Place(edge: .right)
     private var macs = 0                            // 앞에서부터 맥 모니터 수. 나머지가 윈도우
@@ -130,7 +132,7 @@ final class BoardView: NSView {
         if n != macs || b.boxes.count != board.boxes.count { drag = nil; drawn = [] }
         macs = n; place = p; board = b
         if var d = drag { d.slot = make(d.to); drag = d }
-        else if !roomy { setFrameSize(NSSize(width: frame.width, height: CGFloat(b.h) * scale(b) + Self.pad * 2 + 12)) }
+        else if !roomy { setFrameSize(NSSize(width: frame.width, height: CGFloat(b.h) * scale(b) + Self.pad * 2 + 12)); onResize?() }
         setAccessibilityLabel(b.boxes.map { "\($0.name) \($0.size)\($0.on ? " 사용 중" : "")" }.joined(separator: ", "))
         if timer == nil { drawn = goal }
         needsDisplay = true
@@ -276,6 +278,7 @@ final class BoardView: NSView {
     // MARK: 그리기
 
     override func draw(_ dirty: NSRect) {
+        if !roomy { return drawPanel() }
         NSColor.quaternarySystemFill.setFill()
         NSBezierPath(roundedRect: bounds.insetBy(dx: Self.side, dy: 6), xRadius: 10, yRadius: 10).fill()
         guard drawn.count == board.boxes.count else { return }
@@ -305,6 +308,50 @@ final class BoardView: NSView {
         }
     }
 
+    /// 메뉴 막대 화면에 넣는 작은 그림: 점무늬 바탕, 지금 입력되는 모니터는 파랗게 채우고 포인터를 그린다.
+    private func drawPanel() {
+        let t = Tone(self)
+        NSGraphicsContext.saveGraphicsState()
+        Corner.path(bounds, Corner.block).addClip()
+        t.mapBack.setFill(); bounds.fill()
+        t.mapDot.setFill()
+        var y: CGFloat = 5
+        while y < bounds.maxY { var x: CGFloat = 5; while x < bounds.maxX { NSBezierPath(ovalIn: NSRect(x: x, y: y, width: 1.9, height: 1.9)).fill(); x += 12 }; y += 12 }
+        NSGraphicsContext.restoreGraphicsState()
+        guard drawn.count == board.boxes.count else { return }
+        let held = drag?.moved == true
+        func round(_ r: NSRect, _ inset: CGFloat) -> NSBezierPath { Corner.path(r.insetBy(dx: inset, dy: inset), Corner.chip) }
+        if held, let slot = drag?.slot {
+            for r in rects(slot).dropFirst(macs) { let p = round(r, 0.75); p.lineWidth = 1.5; p.setLineDash([4, 3], count: 2, phase: 0); t.blue.setStroke(); p.stroke() }
+        }
+        for (i, b) in board.boxes.enumerated() {
+            let r = drawn[i], up = held && i >= macs, lit = b.on && !held
+            if !b.linked && !up {
+                let p = round(r, 0.75); p.lineWidth = 1.5; p.setLineDash([4, 3], count: 2, phase: 0); t.boxAway.setStroke(); p.stroke()
+                label(b, r, name: t.sub, size: t.sub)
+                continue
+            }
+            if lit {
+                Tone.solid.setFill(); round(r, 0).fill()
+                label(b, r, name: .white, size: NSColor.white.withAlphaComponent(0.92))
+                // 포인터: 오른쪽 아래. 좁은 상자에는 그리지 않는다
+                if r.width >= 44, r.height >= 40, let c = symbol("cursorarrow", min(18, r.width * 0.16), .medium, .white) {
+                    NSGraphicsContext.saveGraphicsState()
+                    let s = NSShadow(); s.shadowBlurRadius = 1.5; s.shadowOffset = NSSize(width: 0, height: -1); s.shadowColor = NSColor(srgbRed: 0, green: 0.15, blue: 0.35, alpha: 0.3); s.set()
+                    c.draw(in: NSRect(x: r.maxX - r.width * 0.054 - c.size.width, y: r.maxY - r.height * 0.09 - c.size.height, width: c.size.width, height: c.size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                    NSGraphicsContext.restoreGraphicsState()
+                }
+                continue
+            }
+            NSGraphicsContext.saveGraphicsState()
+            let s = NSShadow(); s.shadowBlurRadius = up ? 8 : 2; s.shadowOffset = NSSize(width: 0, height: up ? -3 : -1.6); s.shadowColor = NSColor.black.withAlphaComponent(up ? 0.25 : 0.06); s.set()
+            t.box.setFill(); round(r, 0).fill()
+            NSGraphicsContext.restoreGraphicsState()
+            let p = round(r, up ? 1 : 0.5); p.lineWidth = up ? 2 : 1; (up ? t.blue : t.boxLine).setStroke(); p.stroke()
+            label(b, r, name: t.boxName, size: t.boxSize)
+        }
+    }
+
     private func shape(_ r: NSRect, _ line: CGFloat) -> NSBezierPath {
         let p = NSBezierPath(roundedRect: r.insetBy(dx: line / 2, dy: line / 2), xRadius: min(5, r.height / 3), yRadius: min(5, r.height / 3))
         p.lineWidth = line
@@ -312,7 +359,7 @@ final class BoardView: NSView {
     }
     private func outline(_ r: NSRect, _ line: CGFloat, _ style: (NSBezierPath) -> Void) { let p = shape(r, line); style(p); p.stroke() }
 
-    private func label(_ b: Board.Box, _ r: NSRect) {
+    private func label(_ b: Board.Box, _ r: NSRect, name nameColor: NSColor? = nil, size sizeColor: NSColor? = nil) {
         guard r.height >= 18, r.width >= 24 else { return }
         let room = r.width - 6
         func fit(_ s: String, _ from: CGFloat, _ to: CGFloat, _ w: NSFont.Weight, _ c: NSColor) -> NSAttributedString {
@@ -323,7 +370,7 @@ final class BoardView: NSView {
                 size -= 0.5
             }
         }
-        let name = fit(b.name, 12, 10, .semibold, b.linked ? .labelColor : .secondaryLabelColor), size = fit(b.size, 11, 8.5, .regular, .secondaryLabelColor)
+        let name = fit(b.name, 12, 10, .semibold, nameColor ?? (b.linked ? .labelColor : .secondaryLabelColor)), size = fit(b.size, nameColor == nil ? 11 : 10.5, 8.5, .regular, sizeColor ?? .secondaryLabelColor)
         let two = !b.size.isEmpty && r.height >= 36 && size.size().width <= room
         draw(name, r, two ? -8 : 0)
         if two { draw(size, r, 8) }
@@ -334,5 +381,65 @@ final class BoardView: NSView {
         let f = t.attribute(.font, at: 0, effectiveRange: nil) as! NSFont, w = min(t.size().width, r.width - 6)
         let base = r.midY + dy + f.capHeight / 2
         t.draw(with: NSRect(x: r.midX - w / 2, y: base - f.ascender, width: w + 0.5, height: f.ascender - f.descender), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+    }
+}
+
+/// 새 디자인의 색. 밝은 화면과 어두운 화면에서 같은 이름으로 쓴다.
+struct Tone {
+    let dark: Bool
+    init(_ v: NSView) { dark = v.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
+    private func pick(_ light: UInt32, _ night: UInt32, _ alpha: CGFloat = 1) -> NSColor {
+        let v = dark ? night : light
+        return NSColor(srgbRed: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: alpha)
+    }
+    static let solid = NSColor(srgbRed: 0x09 / 255.0, green: 0x69 / 255.0, blue: 0xE8 / 255.0, alpha: 1)
+    var pop: NSColor { pick(0xFFFFFF, 0x252C37) }
+    var text: NSColor { pick(0x161E2A, 0xF8FBFF) }
+    var muted: NSColor { pick(0x59687A, 0xB5BFCE) }
+    var sub: NSColor { pick(0x778595, 0xA0ACBB) }
+    var fill: NSColor { pick(0xF3F6F9, 0x303A49) }
+    var hair: NSColor { dark ? NSColor.white.withAlphaComponent(0.09) : pick(0xE6EBF1, 0) }
+    var edge: NSColor { dark ? NSColor.white.withAlphaComponent(0.16) : NSColor.black.withAlphaComponent(0.10) }
+    var blue: NSColor { pick(0x0969E8, 0x76B3FF) }
+    var green: NSColor { pick(0x0CA572, 0x23CB97) }
+    var off: NSColor { pick(0xCDD4DC, 0x4B5768) }
+    var mapBack: NSColor { pick(0xF1F5FB, 0x162030) }
+    var mapDot: NSColor { pick(0xCBD9EB, 0x303D50) }
+    var box: NSColor { pick(0xFFFFFF, 0x2C394D) }
+    var boxLine: NSColor { pick(0xBECBDB, 0x556680) }
+    var boxAway: NSColor { pick(0xAEBACA, 0x556680) }
+    var boxName: NSColor { pick(0x43556A, 0xD4DFEF) }
+    var boxSize: NSColor { pick(0x68788D, 0xB2C1D9) }
+}
+
+/// 맥 기본 기호를 정한 크기·굵기·색으로 꺼낸다.
+func symbol(_ name: String, _ size: CGFloat, _ weight: NSFont.Weight, _ color: NSColor) -> NSImage? {
+    let c = NSImage.SymbolConfiguration(pointSize: size, weight: weight).applying(.init(hierarchicalColor: color))
+    return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(c)
+}
+
+/// 애플식 둥근 모서리(연속 곡선). 원호로 깎은 모서리와 달리 직선에서 곡선으로 넘어가는 자리가 매끄럽다.
+/// 반경은 바깥에서 안으로 갈수록 바깥 반경 − 안쪽 여백에 맞춰 줄인다(화면 14 → 줄·상자 8 → 작은 조각 4).
+enum Corner {
+    static let panel: CGFloat = 14, block: CGFloat = 8, chip: CGFloat = 4
+    static func path(_ r: NSRect, _ radius: CGFloat) -> NSBezierPath {
+        let rad = max(0, min(radius, min(r.width, r.height) / 2 / 1.528665))
+        guard rad > 0.5 else { return NSBezierPath(rect: r) }
+        let p = NSBezierPath()
+        // 한 모서리를 (직선 끝 → 곡선 셋)으로 그린다. o는 모서리 꼭짓점, u는 들어오는 변의 방향, v는 나가는 변의 방향
+        func corner(_ o: NSPoint, _ u: NSPoint, _ v: NSPoint, first: Bool) {
+            func at(_ a: CGFloat, _ b: CGFloat) -> NSPoint { NSPoint(x: o.x - u.x * a * rad + v.x * b * rad, y: o.y - u.y * a * rad + v.y * b * rad) }
+            let start = at(1.528665, 0)
+            if first { p.move(to: start) } else { p.line(to: start) }
+            p.curve(to: at(0.631494, 0.074911), controlPoint1: at(1.088493, 0), controlPoint2: at(0.868407, 0))
+            p.curve(to: at(0.074911, 0.631494), controlPoint1: at(0.372824, 0.169060), controlPoint2: at(0.169060, 0.372824))
+            p.curve(to: at(0, 1.528665), controlPoint1: at(0, 0.868407), controlPoint2: at(0, 1.088493))
+        }
+        corner(NSPoint(x: r.maxX, y: r.minY), NSPoint(x: 1, y: 0), NSPoint(x: 0, y: 1), first: true)
+        corner(NSPoint(x: r.maxX, y: r.maxY), NSPoint(x: 0, y: 1), NSPoint(x: -1, y: 0), first: false)
+        corner(NSPoint(x: r.minX, y: r.maxY), NSPoint(x: -1, y: 0), NSPoint(x: 0, y: -1), first: false)
+        corner(NSPoint(x: r.minX, y: r.minY), NSPoint(x: 0, y: -1), NSPoint(x: 1, y: 0), first: false)
+        p.close()
+        return p
     }
 }

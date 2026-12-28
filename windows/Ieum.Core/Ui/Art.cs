@@ -79,4 +79,23 @@ public static class Art
     /// <summary>아이콘을 size 크기로 (cx, cy) 가운데에 놓는다.</summary>
     public static void Icon(this Canvas c, string name, float cx, float cy, float size, uint rgb, float alpha = 1)
         => c.Fill(Icons[name], rgb, alpha, size, cx, cy);
+
+    static readonly Dictionary<(string, int), Shape> Turned = [];
+    /// <summary>아이콘을 시계 방향으로 90도씩 turn번 돌려 놓는다.</summary>
+    public static void Icon(this Canvas c, string name, float cx, float cy, float size, uint rgb, int turn)
+    {
+        turn &= 3;
+        if (!Turned.TryGetValue((name, turn), out var s))
+        {
+            s = new Shape();
+            (float, float) T(float x, float y) { for (int i = 0; i < turn; i++) (x, y) = (-y, x); return (x, y); }
+            foreach (var o in Icons[name].Ops)
+            {
+                var (a, b) = T(o.A, o.B); var (d, e) = T(o.C, o.D); var (f, g) = T(o.E, o.F);
+                if (o.Op == 'M') s.Move(a, b); else if (o.Op == 'L') s.Line(a, b); else s.Curve(a, b, d, e, f, g);
+            }
+            Turned[(name, turn)] = s;
+        }
+        c.Fill(s, rgb, 1, size, cx, cy);
+    }
 }

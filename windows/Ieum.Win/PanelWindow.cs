@@ -107,7 +107,12 @@ sealed class PanelWindow
             case WM_LBUTTONDOWN: SetCapture(h); view.MouseDown(x, y); Wake(); return 0;
             case WM_LBUTTONUP: Do(view.MouseUp(x, y)); ReleaseCapture(); return 0;
             case WM_CAPTURECHANGED: view.MouseLeave(); Wake(); return 0;
-            case WM_KEYDOWN when w == 0x1B && guide.Page is Page.Status or Page.Pair or Page.NotFound: Do(Act.Close); return 0;
+            case WM_KEYDOWN when w == 0x1B && guide.Page is Page.Status or Page.Pair or Page.NotFound or Page.Address: Do(Act.Close); return 0;
+            case WM_KEYDOWN when guide.Page == Page.Address:       // 주소 칸: 숫자(숫자판 포함)·점·지우기·Enter
+                if (w == 0x0D) { Do(Act.Connect); return 0; }
+                var ch = w is >= 0x30 and <= 0x39 ? (char)w : w is >= 0x60 and <= 0x69 ? (char)('0' + (w - 0x60)) : w is 0xBE or 0x6E ? '.' : w == 0x08 ? '\b' : '\0';
+                if (ch != '\0') { guide.Type(ch, clock()); Wake(); }
+                return 0;
             case WM_ACTIVATE when (w & 0xFFFF) == 0 && guide.Page == Page.Status: AwayAt = clock(); guide.Away(AwayAt); Wake(); return 0;
             case WM_CLOSE: return 0;
             case WM_DPICHANGED: stale = true; Active = true; return 0;

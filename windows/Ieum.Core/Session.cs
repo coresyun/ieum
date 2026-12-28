@@ -33,6 +33,8 @@ public sealed class SessionOptions
 public sealed class Session(Identity id, PeerStore peers, SessionOptions o)
 {
     public event Action<LinkState>? StateChanged;
+    /// <summary>사용자가 직접 넣은 맥 주소. 맥이 다른 공유기 대역에 있으면 찾는 신호가 닿지 않으므로 이 주소에도 묻는다.</summary>
+    public IPAddress? Manual { get; set; }
     public event Action<Msg>? MsgReceived;
     /// <summary>숫자를 보여 주고 사용자의 답을 돌려 달라는 요청.</summary>
     public event Action<string, Action<bool>>? PairCode;
@@ -127,7 +129,7 @@ public sealed class Session(Identity id, PeerStore peers, SessionOptions o)
         if (o.Host is { } h) { yield return new IPEndPoint(IPAddress.Parse(h), o.TcpPort); yield break; }
         var p = pairing ? null : peers.Peer;
         if (IPAddress.TryParse(p?.LastHost, out var last)) yield return new IPEndPoint(last, o.TcpPort);
-        if (await Discovery.FindAsync(id.DeviceId, p?.DeviceId, o.Skip, o.UdpPort, TimeSpan.FromSeconds(3), ct) is { } found) yield return found;
+        if (await Discovery.FindAsync(id.DeviceId, p?.DeviceId, o.Skip, o.UdpPort, TimeSpan.FromSeconds(3), ct, Manual is { } m ? [m] : []) is { } found) yield return found;
         if (p is null || p.Name.Length == 0) yield break;
         IPAddress[] named = [];
         try { named = await Dns.GetHostAddressesAsync(p.Name + ".local", AddressFamily.InterNetwork, ct).WaitAsync(TimeSpan.FromSeconds(3), ct); }

@@ -1,17 +1,14 @@
 import AppKit
 
 /// 메뉴 막대 아이콘과 메뉴.
-final class MenuController: NSObject, NSMenuDelegate {
+final class MenuController: NSObject {
     private let link: Link
     private let capture: Capture
     private let monitors: Monitors
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private let status = NSMenuItem(title: "윈도우 찾는 중", action: nil, keyEquivalent: "")
-    private let notice = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let permission = NSMenuItem(title: "손쉬운 사용 권한 켜기…", action: nil, keyEquivalent: "")
-    private let switchItem = NSMenuItem(title: "윈도우로 넘기기", action: nil, keyEquivalent: "w")
-    private let edgeMenu = NSMenu()
-    private let autostart = NSMenuItem(title: "로그인할 때 자동 실행", action: nil, keyEquivalent: "")
+    private let panel: PanelWindow
+    private var statusText = "윈도우 찾는 중", notice: String?
+    private var linked = false, allowed = true
     private static let edges: [(Edge, String)] = [(.off, "끔"), (.left, "왼쪽"), (.right, "오른쪽"), (.top, "위"), (.bottom, "아래")]
     private var remote = false
     private var place = Place(edge: .right)
@@ -23,24 +20,10 @@ final class MenuController: NSObject, NSMenuDelegate {
     init(link: Link, capture: Capture, monitors: Monitors) {
         self.link = link; self.capture = capture; self.monitors = monitors
         arrange = ArrangeWindow(board: monitors.big)
+        panel = PanelWindow(board: monitors.view)
         super.init()
-        let m = NSMenu()
-        m.autoenablesItems = false
-        status.isEnabled = false; notice.isEnabled = false; notice.isHidden = true
-        m.addItem(status); m.addItem(notice)
-        permission.target = self; permission.action = #selector(openPermission); permission.isHidden = true
-        m.addItem(permission)
-        let board = NSMenuItem(); board.view = monitors.view
-        m.addItem(board)
-        m.addItem(entry("모니터 배치…", #selector(openArrange)))
-        m.addItem(.separator())
-        switchItem.target = self; switchItem.action = #selector(toggle); switchItem.keyEquivalentModifierMask = [.control, .option]
-        m.addItem(switchItem)
-        for (i, e) in Self.edges.enumerated() {
-            let it = entry(e.1, #selector(pickEdge)); it.tag = i; edgeMenu.addItem(it)
-        }
-        let edgeItem = NSMenuItem(title: "화면 끝으로 넘기기", action: nil, keyEquivalent: ""); edgeItem.submenu = edgeMenu
-        m.addItem(edgeItem)
+        item.button?.target = self; item.button?.action = #selector(clicked)
+        panel.view.onAct = { [weak self] in self?.act($0) }
         let saved = UserDefaults.standard
         // 손으로 놓은 자리가 있으면 그 자리, 없으면 고른 쪽에 맞춰 붙인다(0.6까지의 '밀어 놓은 거리'는 쓰지 않는다)
         let spot = saved.object(forKey: "spotZoom") == nil ? nil : Spot(x: saved.double(forKey: "spotX"), y: saved.double(forKey: "spotY"), zoom: saved.double(forKey: "spotZoom"))
@@ -49,15 +32,6 @@ final class MenuController: NSObject, NSMenuDelegate {
         monitors.view.onPlace = { [weak self] in self?.choose($0) }
         monitors.big.onPlace = { [weak self] in self?.choose($0) }
         arrange.onReset = { [weak self] in if let s = self { s.choose(Place(edge: s.place.edge == .off ? .right : s.place.edge)) } }
-        m.addItem(.separator())
-        m.addItem(entry("새 기기 연결…", #selector(pair)))
-        autostart.target = self; autostart.action = #selector(toggleAutostart)
-        m.addItem(autostart)
-        m.addItem(entry("기록 폴더 열기", #selector(openLogs)))
-        m.addItem(.separator())
-        m.addItem(entry("종료", #selector(quit)))
-        m.delegate = self
-        item.menu = m
         setState(.searching)
     }
 
@@ -66,26 +40,55 @@ final class MenuController: NSObject, NSMenuDelegate {
     }
 
     func setState(_ s: LinkState) {
-        var connected = false
+        linked = false
         switch s {
-        case .searching: status.title = link.needsPairing ? "아래 ‘새 기기 연결…’을 눌러 윈도우와 연결하세요" : "윈도우 찾는 중"
-        case .connected: status.title = "윈도우 연결됨"; connected = true; setNotice(nil)
-        case .disconnected(let r): status.title = "끊김: \(r)"
-        case .failed(let r): status.title = "시작 실패: \(r)"
+        case .searching: statusText = link.needsPairing ? "아직 연결한 윈도우가 없어요" : "윈도우 찾는 중"
+        case .connected: statusText = "윈도우 연결됨"; linked = true; setNotice(nil)
+        case .disconnected(let r): statusText = "끊김: \(r)"
+        case .failed(let r): statusText = "시작 실패: \(r)"
         }
-        item.button?.appearsDisabled = !connected
-        item.button?.toolTip = "이음 · \(status.title)"
-        drawIcon()
+        item.button?.toolTip = "이음 · \(statusText)"
+        drawIcon(); refresh()
     }
 
-    func setRemote(_ on: Bool) {
-        remote = on; drawIcon()
-        switchItem.title = on ? "맥으로 돌아오기" : "윈도우로 넘기기"
+    func setRemote(_ on: Bool) { remote = on; drawIcon(); refresh() }
+
+    func setPermission(_ ok: Bool) { allowed = ok; refresh() }
+
+    /// 지금 상태를 화면에 옮긴다.
+    private func refresh() {
+        var m = PanelView.Model()
+        m.linked = linked; m.stateText = statusText; m.notice = notice
+        m.title = !linked ? "윈도우를 찾는 중" : !allowed ? "입력 권한이 필요해요" : remote ? "윈도우에서 입력 중" : "맥에서 입력 중"
+        m.primary = !linked ? .pair : !allowed ? .permission : remote ? .toMac : .toWindows
+        m.edge = Self.edges.first { $0.0 == place.edge }?.1 ?? "끔"
+        m.edgeOn = place.edge != .off
+        m.turn = [Edge.right: 0, .bottom: 1, .left: 2, .top: 3][place.edge] ?? 0
+        m.autostart = Autostart.isOn
+        panel.view.model = m
     }
 
-    func setPermission(_ ok: Bool) {
-        permission.isHidden = ok
-        switchItem.isEnabled = ok
+    @objc private func clicked() { if panel.shown { panel.hide() } else if let b = item.button { refresh(); panel.show(under: b) } }
+
+    private func act(_ p: PanelView.Part) {
+        switch p {
+        case .primary:
+            if !linked { pair() } else if !allowed { panel.hide(); openPermission() } else { panel.hide(); toggle() }
+        case .arrange: panel.hide(); openArrange()
+        case .autostart: toggleAutostart(); refresh()
+        case .edge:
+            let m = NSMenu()
+            for (i, e) in Self.edges.enumerated() { let it = entry(e.1, #selector(pickEdge)); it.tag = i; it.state = e.0 == place.edge ? .on : .off; m.addItem(it) }
+            m.popUp(positioning: nil, at: panel.view.anchor(.edge), in: panel.view)
+        case .more:
+            let m = NSMenu()
+            if linked { m.addItem(entry("새 기기 연결…", #selector(pair))) }
+            if let a = Self.address() { m.addItem(entry("이 맥의 주소  \(a)", #selector(copyAddress))) }
+            m.addItem(entry("기록 폴더 열기", #selector(openLogs)))
+            m.addItem(.separator())
+            m.addItem(entry("이음 끄기", #selector(quit)))
+            m.popUp(positioning: nil, at: panel.view.anchor(.more), in: panel.view)
+        }
     }
 
     func blocked(_ b: Blocked) {
@@ -103,9 +106,9 @@ final class MenuController: NSObject, NSMenuDelegate {
 
     private func apply(_ p: Place) {
         place = p
-        for (i, x) in Self.edges.enumerated() { edgeMenu.items[i].state = x.0 == p.edge ? .on : .off }
         capture.setPlace(p)
         monitors.setPlace(p)
+        refresh()
     }
 
     private func choose(_ p: Place) {
@@ -118,11 +121,11 @@ final class MenuController: NSObject, NSMenuDelegate {
 
     func setNotice(_ text: String?) {
         noticeTimer?.invalidate(); noticeTimer = nil
-        notice.title = text ?? ""; notice.isHidden = text == nil
+        notice = text; refresh()
     }
 
     private func drawIcon() {
-        if let b = item.button { icon.show(remote ? "desktopcomputer" : "arrow.left.arrow.right", on: b) }
+        if let b = item.button { icon.show(remote ? "desktopcomputer" : "arrow.left.arrow.right", on: b); icon.dim(!linked) }
     }
 
     // MARK: 새 기기 숫자 확인
@@ -154,11 +157,32 @@ final class MenuController: NSObject, NSMenuDelegate {
     }
     @objc private func pair() {
         link.openPairing()
-        setNotice("새 기기 기다리는 중 (60초)")
+        setNotice("새 기기 기다리는 중 (60초)" + (Self.address().map { "\n윈도우가 맥을 못 찾으면 윈도우 이음에서 ‘맥 주소로 직접 연결’을 누르고 \($0) 을 넣으세요." } ?? ""))
         noticeTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: false) { [weak self] _ in self?.setNotice(nil) }
     }
-    // 시스템 설정에서 바꿨을 수도 있으니 메뉴를 열 때마다 다시 본다
-    func menuWillOpen(_ menu: NSMenu) { autostart.state = Autostart.isOn ? .on : .off }
+
+    /// 이 맥이 공유기에서 받은 주소. 윈도우가 다른 공유기 대역에 있어 맥을 못 찾을 때 윈도우에 직접 넣는다.
+    /// 밖으로 나가는 길에 쓰는 주소를 고른다(주소만 묻고 아무것도 보내지 않는다).
+    static func address() -> String? {
+        let s = socket(AF_INET, SOCK_DGRAM, 0)
+        guard s >= 0 else { return nil }
+        defer { close(s) }
+        var to = sockaddr_in()
+        to.sin_len = UInt8(MemoryLayout<sockaddr_in>.size); to.sin_family = sa_family_t(AF_INET); to.sin_port = UInt16(9).bigEndian; to.sin_addr.s_addr = inet_addr("192.0.2.1")
+        let size = socklen_t(MemoryLayout<sockaddr_in>.size)
+        guard withUnsafePointer(to: &to, { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(s, $0, size) } }) == 0 else { return nil }
+        var me = sockaddr_in(), len = size
+        guard withUnsafeMutablePointer(to: &me, { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(s, $0, &len) } }) == 0 else { return nil }
+        return String(cString: inet_ntoa(me.sin_addr))
+    }
+
+    @objc private func copyAddress() {
+        guard let a = Self.address() else { return }
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(a, forType: .string)
+        setNotice("주소 \(a) 을 복사했어요. 윈도우 이음의 ‘맥 주소로 직접 연결’에 넣으세요.")
+        noticeTimer?.invalidate()
+        noticeTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: false) { [weak self] _ in self?.setNotice(nil) }
+    }
     @objc private func toggleAutostart() {
         let on = !Autostart.isOn
         do { try Autostart.set(on); Log.write("자동 실행", on ? "켬" : "끔") }
@@ -168,6 +192,6 @@ final class MenuController: NSObject, NSMenuDelegate {
             noticeTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in self?.setNotice(nil) }
         }
     }
-    @objc private func openLogs() { NSWorkspace.shared.open(App.logDir) }
+    @objc private func openLogs() { panel.hide(); NSWorkspace.shared.open(App.logDir) }
     @objc private func quit() { NSApp.terminate(nil) }
 }

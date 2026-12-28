@@ -14,6 +14,9 @@ private final class MacCursor: CursorControl {
             let id = unsafeBitCast(a, to: Main.self)()
             _ = unsafeBitCast(b, to: SetProp.self)(id, id, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
         }
+        // 맥은 포인터를 옮겨 놓으면(돌아올 때) 그 뒤 0.25초 동안 진짜 마우스를 멈춘다(기본값). 돌아온 직후 한 박자 쉬지 않게 그 멈춤을 끈다
+        typealias SetInterval = @convention(c) (Double) -> Int32
+        if let f = dlsym(lib, "CGSetLocalEventsSuppressionInterval") { _ = unsafeBitCast(f, to: SetInterval.self)(0) }
     }
 
     func hold() {

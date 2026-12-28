@@ -1,33 +1,58 @@
 import AppKit
 
-/// 메뉴 막대 아이콘. 바뀔 때 맥 기본 '아이콘 바꾸기' 효과(content transition)로 이어진다.
+/// 메뉴 막대 아이콘. 바뀔 때 앞 기호가 줄어들며 사라지고 새 기호가 그 자리에서 커지며 나타난다.
+/// 기호마다 크기가 달라 단추에 바로 넣으면 바뀔 때마다 자리가 조금씩 움직인다. 그래서 단추에는 크기가 늘 같은 빈 그림을 넣고,
+/// 기호 둘을 같은 가운데에 겹쳐 두고 가운데를 기준으로만 줄이고 키운다. (맥 기본 '아이콘 바꾸기' 효과는 기호를 위아래로 옮겨서 쓰지 않는다.)
 final class StatusIcon {
     private(set) var name = ""
-    private(set) var changing: NSImageView?        // 바뀌는 동안만 단추 위에 얹는 그림
+    private var box: NSView?
+    private var views: [NSImageView] = []      // [지금 보이는 것, 쉬는 것]
 
     func show(_ next: String, on button: NSStatusBarButton) {
         guard next != name, let new = NSImage(systemSymbolName: next, accessibilityDescription: "이음") else { return }
         new.isTemplate = true
-        let old = name.isEmpty ? nil : button.image
+        let first = name.isEmpty
         name = next
-        guard let old, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { button.image = new; return }
-        let v = changing ?? NSImageView(frame: button.bounds.offsetBy(dx: 0, dy: button.isFlipped ? 0.5 : -0.5))
-        if changing == nil {
-            v.symbolConfiguration = .init(pointSize: 13, weight: .medium)       // 단추가 그리는 크기·굵기와 같게(재서 맞춤)
-            v.autoresizingMask = [.width, .height]
-            v.image = old
-            v.alphaValue = button.appearsDisabled ? 0.35 : 1
-            button.addSubview(v)
-            button.contentTintColor = .clear        // 원래 그림은 자리를 지키도록 두고 보이지만 않게 한다
-            changing = v
+        if box == nil {
+            let blank = NSImage(size: NSSize(width: 22, height: 18)); blank.isTemplate = true
+            button.image = blank
+            let b = NSView(frame: button.bounds); b.autoresizingMask = [.width, .height]; b.wantsLayer = true
+            for _ in 0..<2 {
+                let v = NSImageView(frame: b.bounds)
+                v.symbolConfiguration = .init(pointSize: 13, weight: .medium)
+                v.autoresizingMask = [.width, .height]
+                v.imageScaling = .scaleNone; v.imageAlignment = .alignCenter
+                v.wantsLayer = true
+                b.addSubview(v); views.append(v)
+            }
+            button.addSubview(b); box = b
         }
-        v.setSymbolImage(new, contentTransition: .replace)      // 도중에 또 바뀌면 그 자리에서 이어서 바꾼다
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self, weak button] in
-            guard let self, self.name == next, self.changing === v else { return }
-            button?.image = new
-            button?.contentTintColor = nil
-            v.removeFromSuperview()
-            self.changing = nil
+        let old = views[0], now = views[1]
+        views = [now, old]
+        now.image = new
+        for v in [old, now] { v.layer?.removeAllAnimations() }
+        old.layer?.opacity = 0; now.layer?.opacity = 1
+        now.layer?.transform = CATransform3DIdentity; old.layer?.transform = CATransform3DIdentity
+        guard !first, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+
+        // 가운데를 기준으로 k배
+        func scaled(_ v: NSView, _ k: CGFloat) -> CATransform3D {
+            let c = CGPoint(x: v.bounds.midX, y: v.bounds.midY)
+            return CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(c.x, c.y, 0), k, k, 1), -c.x, -c.y, 0)
         }
+        func run(_ v: NSView, _ key: String, from: Any, to: Any, delay: Double, time: Double, curve: CAMediaTimingFunction) {
+            let a = CABasicAnimation(keyPath: key)
+            a.fromValue = from; a.toValue = to; a.duration = time; a.timingFunction = curve
+            a.beginTime = CACurrentMediaTime() + delay; a.fillMode = .backwards
+            v.layer?.add(a, forKey: key)
+        }
+        let out = CAMediaTimingFunction(name: .easeIn), back = CAMediaTimingFunction(controlPoints: 0.3, 1.5, 0.5, 1)      // 살짝 넘쳤다 돌아온다
+        run(old, "opacity", from: 1, to: 0, delay: 0, time: 0.14, curve: out)
+        run(old, "transform", from: CATransform3DIdentity, to: scaled(old, 0.5), delay: 0, time: 0.14, curve: out)
+        run(now, "opacity", from: 0, to: 1, delay: 0.09, time: 0.14, curve: CAMediaTimingFunction(name: .easeOut))
+        run(now, "transform", from: scaled(now, 0.5), to: CATransform3DIdentity, delay: 0.09, time: 0.3, curve: back)
     }
+
+    /// 연결이 없을 때는 흐리게.
+    func dim(_ on: Bool) { box?.alphaValue = on ? 0.35 : 1 }
 }

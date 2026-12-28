@@ -17,6 +17,9 @@ public sealed record Displays(byte Edge, byte Active, ushort Scale, Monitor[] Li
 /// <summary>두 컴퓨터의 모니터를 한 그림에 놓는 계산. 그리기는 하지 않는다. 맥의 Board와 같은 값이 나와야 한다.</summary>
 public sealed record Board(Board.Box[] Boxes, double W, double H)
 {
+    /// <summary>앞에서부터 몇 개가 host(마우스·키보드가 붙은 쪽)의 모니터인지.</summary>
+    public int Hosts { get; init; }
+
     public sealed record Box(double X, double Y, double W, double H, string Name, string Size, bool On, bool Linked);
 
     /// <summary>host는 마우스·키보드가 붙은 쪽, guest는 넘어가는 쪽. 끊겼으면 away 쪽을 점선으로 그린다. 정보가 없으면 이름만 있는 한 대로 그린다. shift는 guest를 가운데에서 옆으로 민 거리(host 좌표). frame이 있으면 그 대신 guest 전체를 그 자리와 크기(host 좌표)로 놓는다.</summary>
@@ -41,7 +44,7 @@ public sealed record Board(Board.Box[] Boxes, double W, double H)
         var boxes = new List<Box>();
         Add(host, a.R, hostName, ax, ay, onHost, linked || !hostAway);
         Add(guest, b.R, guestName, bx, by, !onHost, linked || hostAway);
-        return new([.. boxes], Math.Max(ax + a.W, bx + b.W), Math.Max(ay + a.H, by + b.H));
+        return new([.. boxes], Math.Max(ax + a.W, bx + b.W), Math.Max(ay + a.H, by + b.H)) { Hosts = a.R.Length };
 
         void Add(Displays? d, (double X, double Y, double W, double H)[] p, string name, double ox, double oy, bool on, bool alive)
         {

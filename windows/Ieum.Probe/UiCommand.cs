@@ -38,16 +38,22 @@ static class UiCommand
         var v = new PanelView(g, scale, 9f / 16, false);
         double t = 0;
         foreach (var (name, act, hold) in Story) { act(g, t); Play(v, c, ref t, hold); Png(c, Path.Combine(dir, name + ".png")); }
-        void Shot(string name, Guide gg, Action<Guide, double> act, double hold, Board? board = null)
+        void Shot(string name, Guide gg, Action<Guide, double> act, double hold, Board? board = null, Action<PanelView>? poke = null)
         {
             var vv = new PanelView(gg, scale, 9f / 16, false) { Board = board, Edge = name.StartsWith("15") ? (byte)3 : (byte)2 }; double tt = 0;
             gg.Start(0); Play(vv, c, ref tt, .8); act(gg, tt); Play(vv, c, ref tt, hold);
+            if (poke is not null) { poke(vv); Play(vv, c, ref tt, 1); }
             Png(c, Path.Combine(dir, name + ".png"));
         }
         Shot("7_다음부터_찾는_중", NewGuide(false), (_, _) => { }, .2);
         Shot("8_다음부터_연결됨", NewGuide(false), (gg, tt) => gg.Link(new Connected("mac"), tt), 1.2);
         Shot("9_못_찾음", NewGuide(false), (gg, tt) => gg.Tick(tt + 10), 1.2);
         Shot("10_아이콘_누름", NewGuide(false), (gg, tt) => { gg.Link(new Connected("mac"), tt); gg.IconClicked(tt); }, 1.2, Sample(2, Displays.None, true));
+        Shot("19_윈도우에서_입력", NewGuide(false), (gg, tt) => { gg.Link(new Connected("mac"), tt); gg.IconClicked(tt); }, 1.2, Sample(2, 0, true) is var on ? on with { Boxes = [.. on.Boxes.Select((b, i) => b with { On = i == on.Hosts })] } : null);
+        Shot("20_더_보기", NewGuide(false), (gg, tt) => { gg.Link(new Connected("mac"), tt); gg.IconClicked(tt); }, 1.2, Sample(2, Displays.None, true),
+            vv => { var at = vv.Pixel(PanelView.Width - 31, 30); vv.MouseDown(at.X, at.Y); vv.MouseUp(at.X, at.Y); });
+        Shot("21_주소_입력", NewGuide(true, false), (gg, tt) => { gg.Tick(tt + 60); gg.Click(Act.Address, tt + 60); foreach (var ch in "192.168.123.106") gg.Type(ch, tt + 60); }, 1.2);
+        Shot("22_주소_빈칸", NewGuide(true, false), (gg, tt) => { gg.Tick(tt + 60); gg.Click(Act.Address, tt + 60); }, 1.2);
         Shot("11_아이콘_누름_끊김", NewGuide(false), (gg, tt) => gg.IconClicked(tt), 1.2, Sample(2, Displays.None, false));
         Shot("17_짝_없음", NewGuide(true, false), (gg, tt) => gg.MenuClicked(tt), 1.2, Board.Make(null, Win, "맥", "윈도우", false, true));
         Shot("14_맥_모름", NewGuide(false), (gg, tt) => gg.IconClicked(tt), 1.2, Board.Make(null, Win, "맥", "윈도우", false, true));

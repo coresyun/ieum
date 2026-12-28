@@ -242,6 +242,34 @@ static partial class SelfTest
             v.MouseDown(yes.X, yes.Y); Check(v.MouseUp(no.X, no.Y) == Act.None, "released on another button");
         }
 
+        // 맥 주소 직접 넣기: 숫자와 점만 받고, 주소가 맞을 때만 연결한다
+        {
+            var asked = new List<Ask>();
+            var g = new Guide(true, false, false, true, true, asked.Add);
+            g.Start(0); g.Tick(60); g.Click(Act.Address, 61);
+            Check(g.Page == Page.Address && g.Due is null, "address: opens from not found and stays");
+            foreach (var ch in "19a2.168.0") g.Type(ch, 62);
+            g.Click(Act.Connect, 63);
+            Check(g.Address == "192.168.0" && !g.AddressOk && asked.Count == 0 && g.Page == Page.Address, "address: unfinished address does nothing");
+            g.Type('.', 64); g.Type('7', 64); g.Type('7', 64); g.Type('\b', 64);
+            g.Click(Act.Connect, 65);
+            Check(g.Address == "192.168.0.7" && asked.SequenceEqual([Ask.Host]) && g.Page == Page.Pair, "address: asks the app and waits for the mac");
+            g = UiCommand.NewGuide(false); g.Start(0); g.Address = "10.0.0.5"; g.Click(Act.Address, 1); g.Click(Act.Connect, 2);
+            Check(g.Page == Page.Toast, "address: a paired mac is searched again");
+        }
+
+        // 더 보기 메뉴: 점 세 개로 열고, 고르거나 바깥을 누르면 닫힌다
+        {
+            var cv = UiCommand.Make(1); var g = UiCommand.NewGuide(false); var v = new PanelView(g, 1, 9f / 16, false) { Board = UiCommand.Sample(2, Displays.None, true) };
+            double t = 0; g.Start(0); g.Link(On, 0); g.IconClicked(0); UiCommand.Play(v, cv, ref t, 1.5);
+            var more = v.Pixel(PanelView.Width - 31, 30); var quit = v.Pixel(PanelView.Width - 100, 154); var swap = v.Pixel(100, 400);
+            Act Press((int X, int Y) at) { v.MouseDown(at.X, at.Y); var a = v.MouseUp(at.X, at.Y); UiCommand.Play(v, cv, ref t, .6); return a; }
+            Check(Press(quit) != Act.Quit, "menu items are not pressable while closed");
+            Check(Press(more) == Act.None, "more opens the menu without telling the app");
+            Check(Press(swap) == Act.None, "pressing outside only closes the menu");
+            Check(Press(more) == Act.None && Press(quit) == Act.Quit, "menu: quit");
+        }
+
         // 한 장 그리는 시간
         {
             var cv = UiCommand.Make(1.5f); var g = UiCommand.NewGuide(true, false); var v = new PanelView(g, 1.5f, 9f / 16, false);
