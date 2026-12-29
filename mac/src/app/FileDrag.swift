@@ -188,7 +188,18 @@ final class DragIn: NSObject, NSDraggingSource, NSFilePromiseProviderDelegate {
         waiting = e.location
         CGAssociateMouseAndMouseCursorPosition(0)
         Log.write("파일", "다 받을 때까지 놓기를 미룸")
+        DispatchQueue.main.async { [self] in moved = CACurrentMediaTime(); watch() }
         return true
+    }
+
+    private var moved = 0.0                         // 마지막으로 받기가 나아간 때(메인에서)
+    /// 받기가 조금이라도 나아감. 메인에서.
+    func progressed() { moved = CACurrentMediaTime() }
+    /// 놓기를 미루는 동안 받기가 멈춰 있으면 그만둔다: 상대가 보내다 말아도 맥의 마우스가 묶인 채 남지 않게.
+    private func watch() {
+        guard lock.withLock({ waiting != nil }) else { return }
+        if CACurrentMediaTime() - moved > 8 { return abort("받기가 멈춤") }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.watch() }
     }
 
     /// 입력을 가로채는 스레드에서 부른다. 윈도우 파일을 끌고 있었으면 true(이어서 맥의 끌기를 없던 일로 끝내야 한다).
@@ -255,6 +266,7 @@ final class DragIn: NSObject, NSDraggingSource, NSFilePromiseProviderDelegate {
 
     private func start(_ e: NSEvent, _ view: NSView) {
         guard CGEventSource.buttonState(.hidSystemState, button: .left) else { return giveUp("손을 먼저 뗌") }
+        guard dir != nil, files.count == items.count else { return giveUp("받아 둔 것이 없음") }
         pressed = nil
         let at = view.convert(e.locationInWindow, from: nil)
         let drags = items.enumerated().map { i, item in
@@ -304,7 +316,12 @@ final class DragIn: NSObject, NSDraggingSource, NSFilePromiseProviderDelegate {
         let id = id
         stop()
         if p != nil { CGAssociateMouseAndMouseCursorPosition(1) }
-        guard was else { return cancelled(id) }      // 아직 맥의 끌기가 시작되지 않았으면 giveUp이나 draggingSession이 마무리한다
+        guard was else {
+            // 아직 맥의 끌기를 시작하지 않았다: 시작하려던 것도 거둔다(받아 둔 것 없이 끌기가 시작되지 않게)
+            if let p = pressed { pressed = nil; Synthetic.mouse(.leftMouseUp, p) }
+            close()
+            return cancelled(id)
+        }
         Synthetic.key(53)                           // Esc: 맥의 끌기를 놓지 않고 끝낸다
         // 손을 이미 뗀 채 기다리던 중이면 눌린 채로 남지 않게 뗌도 보낸다. 받아 둔 것은 지웠으므로 어디에도 놓이지 않는다
         if let p { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { Synthetic.mouse(.leftMouseUp, p) } }
@@ -377,7 +394,7 @@ final class Files {
             carryIn: { [into] id, items, p in DispatchQueue.main.async { into.begin(id, items, at: p ?? CGEvent(source: nil)?.location ?? .zero) } },
             swallow: { [into] t, e in into.swallow(t, e) })
         DispatchQueue.global(qos: .utility).async { Drops.prune() }
-        receiver.onChange = { [card] s in DispatchQueue.main.async { card.show(s) } }
+        receiver.onChange = { [card, into] s in DispatchQueue.main.async { card.show(s); into.progressed() } }
         card.onCancel = { receiver.cancel() }
     }
 
