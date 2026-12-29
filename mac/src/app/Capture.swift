@@ -7,6 +7,7 @@ private final class MacCursor: CursorControl {
     private var slipped = 0, hidden = 0, far = 0.0
     private var streak = 0, closed = 0, wait = 0.0      // 숨겨도 포인터가 잇달아 다시 보인 횟수, 미션 컨트롤을 닫은 횟수, 다시 셀 때
     private var again = 0.0                 // 다음에 다시 숨기고 묶을 때
+    private var byDock = false              // Dock 자리에서 넘어가 묶는 자리를 옮겼는지
     /// 포인터가 보이는지(맥이 더는 공개하지 않는 기능이라, 없으면 다시 숨기지 않는다).
     private let visible: (@convention(c) () -> Int32)? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGCursorIsVisible").map { unsafeBitCast($0, to: (@convention(c) () -> Int32).self) }
 
@@ -24,9 +25,32 @@ private final class MacCursor: CursorControl {
         if let f = dlsym(lib, "CGSetLocalEventsSuppressionInterval") { _ = unsafeBitCast(f, to: SetInterval.self)(0) }
     }
 
+    /// 자동으로 숨는 Dock은 포인터가 그 변 끝에 있는 동안 올라와 있고, 올라와 있는 동안 맥이 포인터를 다시 보이게 한다(윈도우를 쓰는데 맥 포인터가 보임).
+    /// 그 변에서 Dock 높이만큼 떨어진 자리를 돌려준다. 끌고 넘어가는 중에는 옮기지 않는다(끌기가 그 자리에서 이어진다).
+    private static func clearOfDock(_ p: CGPoint) -> CGPoint {
+        guard !CGEventSource.buttonState(.combinedSessionState, button: .left), let d = UserDefaults(suiteName: "com.apple.dock") else { return p }
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16), n: UInt32 = 0
+        CGGetActiveDisplayList(16, &ids, &n)
+        guard let r = ids.prefix(Int(n)).map(CGDisplayBounds).first(where: { $0.contains(p) }) else { return p }
+        // 아이콘 크기(가리키면 커지는 크기까지)에 여유를 더한다
+        let size = max(d.double(forKey: "tilesize"), d.bool(forKey: "magnification") ? d.double(forKey: "largesize") : 0)
+        let gap = (size > 0 ? size : 64) + 40
+        var q = p
+        switch d.string(forKey: "orientation") ?? "bottom" {
+        case "left": q.x = max(p.x, min(r.minX + gap, r.midX))
+        case "right": q.x = min(p.x, max(r.maxX - gap, r.midX))
+        default: q.y = min(p.y, max(r.maxY - gap, r.midY))
+        }
+        return q
+    }
+
     func hold() {
-        parked = CGEvent(source: nil)?.location ?? .zero
+        let at = CGEvent(source: nil)?.location ?? .zero
+        parked = MacCursor.clearOfDock(at)
+        // Dock 자리에서 넘어갔으면 포인터가 다시 보이는 것은 Dock 때문이지 미션 컨트롤이 아니다. Esc를 보내지 않는다
+        byDock = parked != at
         CGAssociateMouseAndMouseCursorPosition(0)
+        if byDock { CGWarpMouseCursorPosition(parked); Log.write("포인터", "Dock 자리라 \(Int(hypot(parked.x - at.x, parked.y - at.y)))px 떨어진 곳에 묶음") }
         CGDisplayHideCursor(CGMainDisplayID())
         again = CACurrentMediaTime() + 0.5
         slipped = 0; hidden = 1; far = 0; streak = 0; closed = 0; wait = 0
@@ -52,7 +76,7 @@ private final class MacCursor: CursorControl {
         if abs(p.x - parked.x) > 2 || abs(p.y - parked.y) > 2 { CGWarpMouseCursorPosition(parked) }
         // 숨겨도 열 번 잇달아 다시 보이면 맥이 화면을 차지한 것이다(미션 컨트롤). 그대로 두면 맥 포인터가 같이 움직이므로 Esc를 보내 닫는다.
         // 평소에는 한 번도 다시 보이지 않는다. 닫히는 동안에는 세지 않고, 넘어가 있는 동안 두 번까지만 한다
-        if streak >= 10, closed < 2, now >= wait {
+        if streak >= 10, closed < 2, now >= wait, !byDock {
             streak = 0; closed += 1; wait = now + 1
             Synthetic.key(53)
             Log.write("포인터", "맥이 포인터를 다시 보이게 해(미션 컨트롤) 닫음")
