@@ -338,10 +338,19 @@ final class DragIn: NSObject, NSDraggingSource, NSFilePromiseProviderDelegate {
     func draggingSession(_ s: NSDraggingSession, sourceOperationMaskFor c: NSDraggingContext) -> NSDragOperation { .copy }
     func draggingSession(_ s: NSDraggingSession, endedAt p: NSPoint, operation: NSDragOperation) {
         let (was, stuck) = lock.withLock { () -> (Bool, Bool) in let r = (held, waiting != nil); held = false; alive = false; waiting = nil; return r }
+        endMark = NSPasteboard(name: .drag).changeCount
         if stuck { CGAssociateMouseAndMouseCursorPosition(1) }      // 기다리는 사이에 끌기가 다른 까닭으로 끝남
         if was { Log.write("파일", operation == [] ? "맥에 놓았지만 놓은 곳이 받지 않음" : "맥에 놓음(놓은 곳이 받음)") }
         if operation == [] { cancelled(id); stop() } else { dir = nil; files = []; left = 0 }      // 놓았으면 받아 둔 것은 남긴다(일주일 뒤 지움)
         close()
+    }
+
+    private var endMark = -1                          // 이음의 끌기가 끝났을 때 끌기 보관함의 번호(메인에서)
+    /// 앱이 꺼지기 직전에 부른다. 끌기 보관함에 이음이 실어 둔 파일 약속이 그대로 남아 있으면 비운다:
+    /// 맥은 앱이 꺼질 때 남은 약속을 마저 처리하려 하는데, 받을 곳이 없는 약속에서 끝없이 기다려 앱이 꺼지지 않는다.
+    func forget() {
+        let b = NSPasteboard(name: .drag)
+        if endMark >= 0, b.changeCount == endMark { b.clearContents() }
     }
 
     private struct Ticket { let file: URL, name: String }
@@ -399,4 +408,6 @@ final class Files {
     }
 
     func setConnected(_ on: Bool) { if !on { sender.stop(); receiver.lost() } }
+    /// 앱이 꺼지기 직전에.
+    func forget() { into.forget() }
 }

@@ -75,6 +75,17 @@ final class App: NSObject, NSApplicationDelegate {
         link.start()
     }
 
+    func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {
+        files?.forget()
+        // 그래도 맥의 종료 처리가 멈추면 앱이 꺼지지 않은 채 남는다. 3초 안에 꺼지지 않으면 입력을 돌려놓고 스스로 끝낸다
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3) { [capture, link] in
+            capture?.stop(); link?.stop()
+            Log.write("종료", "꺼지지 않아 스스로 끝냄")
+            _exit(0)
+        }
+        return .terminateNow
+    }
+
     func applicationWillTerminate(_ n: Notification) {
         capture?.stop()
         link?.stop()

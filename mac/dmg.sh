@@ -1,5 +1,5 @@
 #!/bin/zsh
-# 맥 설치 파일 만들기: zsh mac/dmg.sh [이음.app 경로] → 설치파일/이음 2.0 (Mac).dmg
+# 맥 설치 파일 만들기: zsh mac/dmg.sh [이음.app 경로] → 설치파일/이음 2.0.1 (Mac).dmg
 # 창 모양은 Finder로 정하므로 만드는 동안 설치 창이 잠깐 열렸다 닫힌다.
 set -e
 cd "${0:A:h}"
@@ -26,7 +26,27 @@ ln -s /Applications "$T/d/응용 프로그램"
 cp $T/bg.tiff $T/d/.background/bg.tiff
 hdiutil create -quiet -volname "$VOL" -srcfolder $T/d -fs HFS+ -format UDRW $T/rw.dmg
 hdiutil attach -quiet -readwrite -noverify -noautoopen $T/rw.dmg
-trap 'hdiutil detach -quiet "/Volumes/$VOL" 2>/dev/null || true' EXIT
+# 설치 창의 막대를 끄면 Finder 전체 설정까지 꺼지므로, 지금 값을 기억했다가 끝날 때(실패해도) 되돌린다
+PB=$(defaults read com.apple.finder ShowPathbar 2>/dev/null || echo 0)
+SB=$(defaults read com.apple.finder ShowStatusBar 2>/dev/null || echo 0)
+restore_bars() {
+  osascript - "$PB" "$SB" >/dev/null <<'R' || true
+on run {p, s}
+  tell application "Finder"
+    set x to make new Finder window
+    set ws to every Finder window
+    repeat with w in ws
+      try
+        set pathbar visible of w to (p is "1")
+        set statusbar visible of w to (s is "1")
+      end try
+    end repeat
+    close x
+  end tell
+end run
+R
+}
+trap 'hdiutil detach -quiet "/Volumes/$VOL" 2>/dev/null || true; restore_bars' EXIT
 osascript <<A
 tell application "Finder"
   tell disk "$VOL"
