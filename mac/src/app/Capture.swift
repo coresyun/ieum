@@ -150,8 +150,8 @@ final class Capture: NSObject {
     func setScale(_ percent: UInt16) { run { self.switcher.setScale(percent) } }
     func receive(_ m: Msg) { run { self.switcher.receive(m) } }
     /// 파일 끌기에 쓰는 일들. 모두 입력을 가로채는 스레드에서 불리므로 오래 걸리면 안 된다.
-    func setDrag(press: @escaping () -> Void, files: @escaping () -> Msg?, letGo: @escaping () -> Bool, carryOut: @escaping () -> Void, carryEnd: @escaping () -> Void, carryIn: @escaping (UInt32, [DragItem], CGPoint?) -> Void) {
-        run { [switcher] in switcher.onPress = press; switcher.dragged = files; switcher.letGo = letGo; switcher.onCarryOut = carryOut; switcher.onCarryEnd = carryEnd; switcher.onCarryIn = carryIn }
+    func setDrag(press: @escaping () -> Void, files: @escaping () -> Msg?, letGo: @escaping () -> Bool, carryOut: @escaping () -> Void, carryEnd: @escaping () -> Void, carryIn: @escaping (UInt32, [DragItem], CGPoint?) -> Void, swallow: @escaping (CGEventType, CGEvent) -> Bool) {
+        run { [switcher] in switcher.onPress = press; switcher.dragged = files; switcher.letGo = letGo; switcher.onCarryOut = carryOut; switcher.onCarryEnd = carryEnd; switcher.onCarryIn = carryIn; switcher.swallow = swallow }
     }
     func setConnected(_ on: Bool) { run { self.switcher.setConnected(on) } }
     func setScreen(width: Int32, height: Int32) { run { self.switcher.setScreen(width: width, height: height) } }

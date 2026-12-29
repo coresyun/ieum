@@ -26,6 +26,8 @@ final class Switcher {
     var dragged: () -> Msg? = { nil }
     /// 윈도우에서 끌고 와 아직 놓지 않은 파일을 내려놓는다(끌기를 없던 일로 한다). 그런 파일이 있었으면 true.
     var letGo: () -> Bool = { false }
+    /// 맥을 쓰는 동안의 신호를 먼저 보여 준다. true면 그 신호를 삼킨다(윈도우에서 끌고 온 파일을 다 받을 때까지 놓기를 미룰 때).
+    var swallow: ((CGEventType, CGEvent) -> Bool)?
     /// 파일을 끌고 윈도우로 넘어감 → 맥 쪽 끌기를 취소해야 한다.
     var onCarryOut: (() -> Void)?
     /// 끌고 간 파일을 윈도우에 놓았거나, 놓지 않고 돌아옴.
@@ -103,6 +105,7 @@ final class Switcher {
 
     /// true면 맥이 그대로 쓰고, false면 맥에서 없앤다.
     func handle(_ type: CGEventType, _ e: CGEvent) -> Bool {
+        if !state.remote, let s = swallow, s(type, e) { return false }
         switch type {
         case .keyDown, .keyUp: return key(e, down: type == .keyDown)
         case .flagsChanged: return modifier(e)

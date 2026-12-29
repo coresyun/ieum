@@ -120,6 +120,7 @@ func fileTests() {
     check(names(d) == ["있던 것.txt"], "nothing written outside the folder: \(names(d))")
 
     // 맨 위 항목 이름: 받는 폴더 밖을 가리키는 이름은 쓰지 않는다
+    check(FileName.tops(["a.txt", "A.txt", "a.txt", "b", "b", ".."]) == ["a.txt", "A 2.txt", "a 3.txt", "b", "b 2", "파일"], "names dropped together do not collide")
     check(FileName.top("..") == "파일" && FileName.top(".") == "파일" && FileName.top("") == "파일", "top-level name cannot be dots or empty")
     check(FileName.top("a/b") == "a_b" && FileName.top("a/\u{301}b") == "a_\u{301}b" && FileName.top("보고서.txt") == "보고서.txt", "top-level name keeps ordinary names and replaces slashes")
 }

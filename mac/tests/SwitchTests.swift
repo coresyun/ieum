@@ -102,6 +102,11 @@ private func carryTests() {
     check(tb.click(.leftMouseUp) && tb.sent.isEmpty && ltb() == ["out", "end"], "letting go there is not sent and tidies the mac \(tb.sent) \(ltb())")
     let (tc, ltc) = rig(false); tc.s.letGo = { true }; _ = tc.move(30, 0, at: edge, type: .leftMouseDragged); _ = tc.move(-400, 0, type: .leftMouseDragged)
     check(!tc.s.remote && ltc() == ["out", "end"], "coming straight back tidies too \(ltc())")
+    let (sw, _) = rig(false); var seen = 0; sw.s.swallow = { _, _ in seen += 1; return true }
+    check(!sw.move(30, 0, at: edge) && !sw.s.remote && seen == 1, "a swallowed signal is dropped and does not cross")
+    let (sx, _) = rig(false); sx.buttons = false; var asked = 0; sx.s.swallow = { _, _ in asked += 1; return false }
+    _ = sx.move(30, 0, at: edge); _ = sx.move(30, 0); let was = asked; _ = sx.move(5, 0)
+    check(sx.s.remote && asked == was, "nothing is swallowed while on windows")
     let (td, _) = rig(false); td.s.letGo = { false }; _ = td.move(30, 0, at: edge, type: .leftMouseDragged); check(!td.s.remote, "dragging a window still does not cross")
 
     // 높이 맞추기: 두 곳에서 짚은 자리로 윈도우 상자의 위치와 크기를 계산한다

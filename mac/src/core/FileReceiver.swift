@@ -162,6 +162,16 @@ enum FileName {
         let n = String(String.UnicodeScalarView(name.unicodeScalars.map { $0 == "/" || $0 == "\0" ? "_" : $0 }))
         return isSafe(n) ? n : "파일"
     }
+    /// 함께 끌고 온 항목들이 한 폴더에 놓일 이름. 같은 이름이 겹치면 뒤에 번호를 붙인다(대소문자만 다른 것도 겹친 것으로 본다).
+    static func tops(_ names: [String]) -> [String] {
+        var used = Set<String>()
+        return names.map { name in
+            let first = top(name), ext = (first as NSString).pathExtension, stem = (first as NSString).deletingPathExtension
+            var n = first, i = 2
+            while !used.insert(n.lowercased()).inserted { n = "\(stem) \(i)" + (ext.isEmpty ? "" : ".\(ext)"); i += 1 }
+            return n
+        }
+    }
     /// 같은 이름이 있으면 뒤에 번호를 붙인다.
     static func free(_ url: URL) -> URL {
         var u = url, n = 2
