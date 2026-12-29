@@ -6,7 +6,7 @@
     <AssemblyName>Ieum</AssemblyName>
     <RootNamespace>Ieum.Win</RootNamespace>
     <Product>이음</Product>
-    <Version>1.2.5</Version>
+    <Version>2.0</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
